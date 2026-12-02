@@ -7,9 +7,12 @@ from typing import Any
 
 import numpy as np
 
-from archipelago.config import DRIFT_TOLERANCE, WEIGHT_TOLERANCE
+from archipelago.config import DRIFT_TOLERANCE, WEIGHT_TOLERANCE, AttractorConfig
+from archipelago.explainability.attractors.episodes import detect_episodes
+from archipelago.explainability.attractors.locations import Representative, assign_locations
 from archipelago.graph.state import GraphState, add_rows
-from archipelago.models import Graph, GraphDelta
+from archipelago.models import AttractorEpisode, Graph, GraphDelta, IslandEnd
+from archipelago.records import Evaluation, RunMeta
 
 # island, label, eval_index, fitness, genome hash
 SpecRow = tuple[int, int, int, float, str]
@@ -253,3 +256,55 @@ def make_run(per_island: int = 100, islands: int = 3, seed: int = 1) -> Syntheti
     # The file order of a log: by clock-corrected time.
     rows.sort(key=lambda r: r["t_wall"] - 1000.0 * r["island_id"])
     return SyntheticRun(rows, events, records, start, end)
+
+
+# --- evaluation histories for attractor tests ---
+
+
+def attractor_history(*fitnesses: float, island: int = 0) -> list[Evaluation]:
+    return [
+        Evaluation(
+            island_id=island,
+            eval_index=i,
+            generation=i // 10,
+            seq=2 * i + 1,
+            t_wall=float(i),
+            individual_id=f"i{island}-{i + 1}",
+            parent_ids=(),
+            fitness=fitness,
+            genome_encoding="real_vector",
+            genome_hash=f"hash-{island}-{i + 1}",
+            genome_repr=[float(i), 0.0],
+            genome_repr_mode="full",
+        )
+        for i, fitness in enumerate(fitnesses)
+    ]
+
+
+def attractor_metadata(*sizes: int, maximising: bool = False) -> RunMeta:
+    return RunMeta(
+        "attractors",
+        "test",
+        "sphere",
+        None,
+        maximising,
+        "real_vector",
+        started_islands=tuple(range(len(sizes))),
+        island_ends={
+            island: IslandEnd(island_id=island, termination_reason="max_evaluations", generations_completed=0, evaluations_total=size)
+            for island, size in enumerate(sizes)
+        },
+        objective_direction_recorded=True,
+    )
+
+
+def match_attractor_locations(
+    *incumbents: Evaluation, epsilon: float = 1.0, params: dict[str, Any] | None = None
+) -> tuple[list[Representative], list[AttractorEpisode]]:
+    evaluations = []
+    for island, incumbent in enumerate(incumbents):
+        evaluations.extend((incumbent, attractor_history(9, 9, island=island)[1]))
+    meta = attractor_metadata(*([2] * len(incumbents)))
+    stalls, _ = detect_episodes(evaluations, meta, AttractorConfig(min_stall_evaluations=1))
+    representatives = assign_locations(list(reversed(stalls)), params or {}, epsilon)
+    return representatives, [stall.episode for stall in stalls]

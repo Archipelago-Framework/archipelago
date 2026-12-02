@@ -2,8 +2,7 @@ import json
 
 import numpy as np
 import pytest
-from test_attractor_locations import match
-from test_attractors import history
+from conftest import attractor_history, match_attractor_locations
 
 from archipelago.encoding.features import Metric
 from archipelago.explainability.attractors import layout
@@ -11,8 +10,8 @@ from archipelago.graph.layout import fit
 
 
 def _representatives(encoding, genomes, params):
-    rows = [history(1, island=i)[0]._replace(genome_encoding=encoding, genome_repr=value) for i, value in enumerate(genomes)]
-    representatives, _ = match(*rows, params=params, epsilon=1e-5)
+    rows = [attractor_history(1, island=i)[0]._replace(genome_encoding=encoding, genome_repr=value) for i, value in enumerate(genomes)]
+    representatives, _ = match_attractor_locations(*rows, params=params, epsilon=1e-5)
     return representatives
 
 

@@ -2,53 +2,17 @@ from dataclasses import replace
 from itertools import chain
 
 import pytest
+from conftest import attractor_history, attractor_metadata
 
-from archipelago import AttractorConfig, IslandEnd
+from archipelago import AttractorConfig
 from archipelago.explainability.attractors.episodes import detect_episodes
 from archipelago.explainability.attractors.locations import assign_locations
 from archipelago.explainability.attractors.network import Network, build_network
 from archipelago.records import Evaluation, RunMeta
 
 
-def history(*fitnesses: float, island: int = 0) -> list[Evaluation]:
-    return [
-        Evaluation(
-            island_id=island,
-            eval_index=i,
-            generation=i // 10,
-            seq=2 * i + 1,
-            t_wall=float(i),
-            individual_id=f"i{island}-{i + 1}",
-            parent_ids=(),
-            fitness=fitness,
-            genome_encoding="real_vector",
-            genome_hash=f"hash-{island}-{i + 1}",
-            genome_repr=[float(i), 0.0],
-            genome_repr_mode="full",
-        )
-        for i, fitness in enumerate(fitnesses)
-    ]
-
-
-def metadata(*sizes: int, maximising: bool = False) -> RunMeta:
-    return RunMeta(
-        "attractors",
-        "test",
-        "sphere",
-        None,
-        maximising,
-        "real_vector",
-        started_islands=tuple(range(len(sizes))),
-        island_ends={
-            island: IslandEnd(island_id=island, termination_reason="max_evaluations", generations_completed=0, evaluations_total=size)
-            for island, size in enumerate(sizes)
-        },
-        objective_direction_recorded=True,
-    )
-
-
 def worked_history() -> list[Evaluation]:
-    return history(*([11.0 - i / 100 for i in range(99)] + [10.0] * 250 + [8.0] * 30 + [7.0] * 220 + [6.0] * 251))
+    return attractor_history(*([11.0 - i / 100 for i in range(99)] + [10.0] * 250 + [8.0] * 30 + [7.0] * 220 + [6.0] * 251))
 
 
 @pytest.mark.parametrize("maximising", [False, True])
@@ -56,7 +20,7 @@ def test_worked_stalls_use_inclusive_threshold_and_keep_escape(maximising: bool)
     rows = worked_history()
     if maximising:
         rows = [row._replace(fitness=-row.fitness) for row in rows]
-    stalls, coverage = detect_episodes(rows, metadata(850, maximising=maximising), AttractorConfig())
+    stalls, coverage = detect_episodes(rows, attractor_metadata(850, maximising=maximising), AttractorConfig())
     episodes = [stall.episode for stall in stalls]
     assert [(ep.start_eval, ep.end_eval, ep.gap_evaluations, ep.status) for ep in episodes] == [
         (100, 350, 250, "completed"),
@@ -70,8 +34,8 @@ def test_worked_stalls_use_inclusive_threshold_and_keep_escape(maximising: bool)
 
 
 def test_exact_threshold_counts_ties_and_repeated_genomes_as_evaluations() -> None:
-    rows = [row._replace(genome_hash="same") for row in history(*([5] * 99 + [4] * 100 + [3]))]
-    stalls, coverage = detect_episodes(rows + [rows[0], rows[-1]], metadata(len(rows)), AttractorConfig())
+    rows = [row._replace(genome_hash="same") for row in attractor_history(*([5] * 99 + [4] * 100 + [3]))]
+    stalls, coverage = detect_episodes(rows + [rows[0], rows[-1]], attractor_metadata(len(rows)), AttractorConfig())
     [stall] = stalls
     assert (stall.episode.start_eval, stall.episode.gap_evaluations, stall.episode.escape_id) == (100, 100, "i0-200")
     assert coverage.observed_evaluations == coverage.unique_evaluations == len(rows)
@@ -89,9 +53,9 @@ def test_exact_threshold_counts_ties_and_repeated_genomes_as_evaluations() -> No
     ],
 )
 def test_invalid_island_is_excluded_while_other_islands_are_analysed(change, reason) -> None:
-    rows = history(5, 5, 3)
-    other = history(7, 7, 6, island=1)
-    stalls, coverage = detect_episodes(list(chain(other, reversed(change(rows)))), metadata(3, 3), AttractorConfig(min_stall_evaluations=2))
+    rows = attractor_history(5, 5, 3)
+    other = attractor_history(7, 7, 6, island=1)
+    stalls, coverage = detect_episodes(list(chain(other, reversed(change(rows)))), attractor_metadata(3, 3), AttractorConfig(min_stall_evaluations=2))
     assert coverage.included_islands == [1]
     [issue] = coverage.excluded_islands
     assert issue.island_id == 0 and issue.reason.startswith(reason)
@@ -101,9 +65,9 @@ def test_invalid_island_is_excluded_while_other_islands_are_analysed(change, rea
 
 @pytest.mark.parametrize(("total", "reason", "target"), [(3, "target_fitness_reached", True), (6, "target_fitness_reached", True), (2, None, None)])
 def test_terminal_gap_is_censored_at_last_observation(total, reason, target) -> None:
-    meta = metadata(total)
+    meta = attractor_metadata(total)
     meta.island_ends[0].termination_reason = "target_fitness_reached"
-    [stall], coverage = detect_episodes(history(3, 3, 3), meta, AttractorConfig(min_stall_evaluations=2))
+    [stall], coverage = detect_episodes(attractor_history(3, 3, 3), meta, AttractorConfig(min_stall_evaluations=2))
     episode = stall.episode
     assert (episode.end_eval, episode.gap_evaluations, episode.status, episode.escape_id) == (3, 2, "censored", None)
     assert (episode.termination_reason, episode.target_reached) == (reason, target)
@@ -111,8 +75,8 @@ def test_terminal_gap_is_censored_at_last_observation(total, reason, target) -> 
 
 
 def test_missing_island_end_and_missing_island_records_have_distinct_coverage() -> None:
-    meta = replace(metadata(3, 3), island_ends={})
-    [stall], coverage = detect_episodes(history(3, 3, 3), meta, AttractorConfig(min_stall_evaluations=2))
+    meta = replace(attractor_metadata(3, 3), island_ends={})
+    [stall], coverage = detect_episodes(attractor_history(3, 3, 3), meta, AttractorConfig(min_stall_evaluations=2))
     assert stall.episode.status == "censored" and stall.episode.termination_reason is None
     assert [issue.island_id for issue in coverage.tail_warnings] == [0]
     assert [issue.island_id for issue in coverage.excluded_islands] == [1]
@@ -128,7 +92,7 @@ def _network(rows: list[Evaluation], meta: RunMeta, threshold: int) -> Network:
 
 
 def test_worked_transition_gaps_and_escape_gaps_are_distinct() -> None:
-    network = _network(worked_history(), metadata(850), threshold=100)
+    network = _network(worked_history(), attractor_metadata(850), threshold=100)
     a, c, d = network.nodes
     first, second = network.transitions
     assert first.source_episode_id == a.representative_episode_id
@@ -143,9 +107,9 @@ def test_worked_transition_gaps_and_escape_gaps_are_distinct() -> None:
 
 
 def test_edges_keep_exact_transitions_to_and_from_an_unlocated_episode() -> None:
-    rows = history(10, 10, 9, 9, 8, 8, 8)
+    rows = attractor_history(10, 10, 9, 9, 8, 8, 8)
     rows[2] = rows[2]._replace(genome_repr="AA==", genome_repr_mode="compact")
-    network = _network(rows, metadata(len(rows)), threshold=2)
+    network = _network(rows, attractor_metadata(len(rows)), threshold=2)
     first_node, last_node = network.nodes
     first, second = network.transitions
     assert (first.source_node_id, first.target_node_id) == (first_node.id, None)
@@ -156,10 +120,10 @@ def test_edges_keep_exact_transitions_to_and_from_an_unlocated_episode() -> None
 
 
 def test_shared_locations_keep_island_specific_edges_and_usage() -> None:
-    first = [row._replace(genome_repr=[0, 0] if row.eval_index < 9 else [1, 1]) for row in history(9, 9, 8, 8, 8, 7, 7, 7, 7, 6, 6, 6, 6)]
-    second = [row._replace(genome_repr=[0, 0] if row.eval_index < 2 else [1, 1]) for row in history(20, 20, 10, 10, 10, island=1)]
-    third = history(3, 2, island=2)
-    network = _network(first + second + third, metadata(len(first), len(second), len(third)), threshold=2)
+    first = [row._replace(genome_repr=[0, 0] if row.eval_index < 9 else [1, 1]) for row in attractor_history(9, 9, 8, 8, 8, 7, 7, 7, 7, 6, 6, 6, 6)]
+    second = [row._replace(genome_repr=[0, 0] if row.eval_index < 2 else [1, 1]) for row in attractor_history(20, 20, 10, 10, 10, island=1)]
+    third = attractor_history(3, 2, island=2)
+    network = _network(first + second + third, attractor_metadata(len(first), len(second), len(third)), threshold=2)
 
     a, b = network.nodes
     assert (a.episode_count, a.completed_count, a.censored_count, a.island_count) == (4, 4, 0, 2)
