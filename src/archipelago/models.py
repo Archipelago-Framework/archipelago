@@ -2,6 +2,8 @@ from typing import Annotated, Literal
 
 from pydantic import BaseModel, Field
 
+from .config import AttractorConfig
+
 # The graph models hold tens of thousands of list elements. They are built with
 # model_construct() from lists that are already clean, so pydantic never re-validates them.
 
@@ -196,8 +198,141 @@ class ExplainabilityAnalysisUnavailable(BaseModel):
     detail: str
 
 
+class AttractorEpisode(BaseModel):
+    id: str
+    island_id: int
+    improvement_ordinal: int
+    incumbent_id: str
+    incumbent_genome_hash: str
+    incumbent_fitness: float
+    node_id: str | None
+    location_status: Literal["located", "unavailable"]
+    start_eval: int
+    end_eval: int
+    gap_evaluations: int
+    start_generation: int
+    end_generation: int
+    status: Literal["completed", "censored"]
+    escape_id: str | None = None
+    escape_fitness: float | None = None
+    termination_reason: str | None = None
+    target_reached: bool | None = None
+
+
+class AttractorNode(BaseModel):
+    id: str
+    representative_episode_id: str
+    representative_location: list[float] | list[int] | str
+    encoding: str
+    x: float
+    y: float
+    representative_fitness: float
+    min_fitness: float
+    max_fitness: float
+    episode_count: int
+    completed_count: int
+    censored_count: int
+    island_count: int
+
+
+class AttractorNodeUsage(BaseModel):
+    node_id: str
+    island_id: int
+    episode_count: int
+    completed_count: int
+    censored_count: int
+    completed_gap_median: float | None
+    max_observed_gap: int
+
+
+class AttractorTransition(BaseModel):
+    id: str
+    island_id: int
+    source_episode_id: str
+    target_episode_id: str
+    source_node_id: str | None
+    target_node_id: str | None
+    establishment_gap_evaluations: int
+    skipped_improvements: int
+
+
+class AttractorEdge(BaseModel):
+    id: str
+    island_id: int
+    source_node_id: str
+    target_node_id: str
+    transition_ids: list[str]
+    transition_count: int
+    establishment_gap_min: int
+    establishment_gap_median: float
+    establishment_gap_max: int
+
+
+class AttractorLayout(BaseModel):
+    method: Literal["original", "pca", "mds", "none"]
+    x_axis: str
+    y_axis: str
+    representation: str | None
+    original_dimension: int | None
+    feature_metric: Literal["l2", "hamming", "jaccard"] | None
+    normalisation: Literal["benchmark-bounds", "raw-units", "feature-adapter", "none"]
+    coordinate_scaling: Literal["axis-min-max", "none"]
+    seed: int
+
+
+class AttractorIslandIssue(BaseModel):
+    island_id: int
+    reason: str
+
+
+class AttractorCoverage(BaseModel):
+    # Identical deliveries are counted once. Conflicting payloads share one evaluation key.
+    observed_evaluations: int
+    unique_evaluations: int
+    included_islands: list[int]
+    excluded_islands: list[AttractorIslandIssue]
+    tail_warnings: list[AttractorIslandIssue]
+    unlocated_episodes: int
+    complete: bool
+
+
+class AttractorSummary(BaseModel):
+    island_id: int | None
+    island_count: int
+    episode_count: int
+    completed_count: int
+    censored_count: int
+    location_count: int
+    transition_count: int
+    completed_gap_median: float | None
+    max_observed_gap: int | None
+
+
+class AttractorAnalysis(BaseModel):
+    status: Literal["ready"] = "ready"
+    analysis_version: Literal[1] = 1
+    scope: Literal["per-island"] = "per-island"
+    settings: AttractorConfig
+    maximising: bool
+    matching_rule: Literal["representative-linf-v1", "exact-decoded-v1"]
+    layout: AttractorLayout
+    coverage: AttractorCoverage
+    summary: AttractorSummary
+    island_summaries: list[AttractorSummary]
+    nodes: list[AttractorNode]
+    node_usage: list[AttractorNodeUsage]
+    episodes: list[AttractorEpisode]
+    transitions: list[AttractorTransition]
+    edges: list[AttractorEdge]
+    warnings: list[str]
+    elapsed_seconds: float
+
+
 class Explainability(BaseModel):
     shapley: Annotated[ShapleyAttribution | ExplainabilityAnalysisUnavailable, Field(discriminator="status")]
+    attractors: Annotated[AttractorAnalysis | ExplainabilityAnalysisUnavailable, Field(discriminator="status")] = Field(
+        default_factory=lambda: ExplainabilityAnalysisUnavailable(detail="Attractor analysis was not recorded for this result")
+    )
 
 
 # Migrants that went from one island to another, counted from the migration events.

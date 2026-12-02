@@ -1,0 +1,313 @@
+{
+  "ready": {
+    "shapley": {
+      "status": "unavailable",
+      "detail": "Shapley analysis unavailable in this example"
+    },
+    "attractors": {
+      "status": "ready",
+      "analysis_version": 1,
+      "scope": "per-island",
+      "settings": {
+        "enabled": true,
+        "min_stall_evaluations": 100,
+        "coordinate_epsilon": 1e-05
+      },
+      "maximising": false,
+      "matching_rule": "representative-linf-v1",
+      "layout": {
+        "method": "original",
+        "x_axis": "x1",
+        "y_axis": "x2",
+        "representation": "real_vector",
+        "original_dimension": 2,
+        "feature_metric": "l2",
+        "normalisation": "raw-units",
+        "coordinate_scaling": "none",
+        "seed": 0
+      },
+      "coverage": {
+        "observed_evaluations": 372,
+        "unique_evaluations": 372,
+        "included_islands": [
+          0,
+          1
+        ],
+        "excluded_islands": [],
+        "tail_warnings": [],
+        "unlocated_episodes": 0,
+        "complete": true
+      },
+      "summary": {
+        "island_id": null,
+        "island_count": 2,
+        "episode_count": 3,
+        "completed_count": 1,
+        "censored_count": 2,
+        "location_count": 2,
+        "transition_count": 1,
+        "completed_gap_median": 100.0,
+        "max_observed_gap": 150
+      },
+      "island_summaries": [
+        {
+          "island_id": 0,
+          "island_count": 1,
+          "episode_count": 2,
+          "completed_count": 1,
+          "censored_count": 1,
+          "location_count": 2,
+          "transition_count": 1,
+          "completed_gap_median": 100.0,
+          "max_observed_gap": 150
+        },
+        {
+          "island_id": 1,
+          "island_count": 1,
+          "episode_count": 1,
+          "completed_count": 0,
+          "censored_count": 1,
+          "location_count": 1,
+          "transition_count": 0,
+          "completed_gap_median": null,
+          "max_observed_gap": 120
+        }
+      ],
+      "nodes": [
+        {
+          "id": "attractor-node-0",
+          "representative_episode_id": "attractor-episode-0-0",
+          "representative_location": [
+            1.0,
+            2.0
+          ],
+          "encoding": "real_vector",
+          "x": 1.0,
+          "y": 2.0,
+          "representative_fitness": 5.0,
+          "min_fitness": 5.0,
+          "max_fitness": 6.0,
+          "episode_count": 2,
+          "completed_count": 1,
+          "censored_count": 1,
+          "island_count": 2
+        },
+        {
+          "id": "attractor-node-1",
+          "representative_episode_id": "attractor-episode-0-1",
+          "representative_location": [
+            0.0,
+            2.0
+          ],
+          "encoding": "real_vector",
+          "x": 0.0,
+          "y": 2.0,
+          "representative_fitness": 4.0,
+          "min_fitness": 4.0,
+          "max_fitness": 4.0,
+          "episode_count": 1,
+          "completed_count": 0,
+          "censored_count": 1,
+          "island_count": 1
+        }
+      ],
+      "node_usage": [
+        {
+          "node_id": "attractor-node-0",
+          "island_id": 0,
+          "episode_count": 1,
+          "completed_count": 1,
+          "censored_count": 0,
+          "completed_gap_median": 100.0,
+          "max_observed_gap": 100
+        },
+        {
+          "node_id": "attractor-node-0",
+          "island_id": 1,
+          "episode_count": 1,
+          "completed_count": 0,
+          "censored_count": 1,
+          "completed_gap_median": null,
+          "max_observed_gap": 120
+        },
+        {
+          "node_id": "attractor-node-1",
+          "island_id": 0,
+          "episode_count": 1,
+          "completed_count": 0,
+          "censored_count": 1,
+          "completed_gap_median": null,
+          "max_observed_gap": 150
+        }
+      ],
+      "episodes": [
+        {
+          "id": "attractor-episode-0-0",
+          "island_id": 0,
+          "improvement_ordinal": 0,
+          "incumbent_id": "candidate-0-1",
+          "incumbent_genome_hash": "hash-0",
+          "incumbent_fitness": 5.0,
+          "node_id": "attractor-node-0",
+          "location_status": "located",
+          "start_eval": 1,
+          "end_eval": 101,
+          "gap_evaluations": 100,
+          "start_generation": 0,
+          "end_generation": 10,
+          "status": "completed",
+          "escape_id": "candidate-0-101",
+          "escape_fitness": 4,
+          "termination_reason": null,
+          "target_reached": null
+        },
+        {
+          "id": "attractor-episode-0-1",
+          "island_id": 0,
+          "improvement_ordinal": 1,
+          "incumbent_id": "candidate-0-101",
+          "incumbent_genome_hash": "hash-1",
+          "incumbent_fitness": 4.0,
+          "node_id": "attractor-node-1",
+          "location_status": "located",
+          "start_eval": 101,
+          "end_eval": 251,
+          "gap_evaluations": 150,
+          "start_generation": 10,
+          "end_generation": 25,
+          "status": "censored",
+          "escape_id": null,
+          "escape_fitness": null,
+          "termination_reason": "max_evaluations",
+          "target_reached": null
+        },
+        {
+          "id": "attractor-episode-1-0",
+          "island_id": 1,
+          "improvement_ordinal": 0,
+          "incumbent_id": "candidate-1-1",
+          "incumbent_genome_hash": "hash-0",
+          "incumbent_fitness": 6.0,
+          "node_id": "attractor-node-0",
+          "location_status": "located",
+          "start_eval": 1,
+          "end_eval": 121,
+          "gap_evaluations": 120,
+          "start_generation": 0,
+          "end_generation": 12,
+          "status": "censored",
+          "escape_id": null,
+          "escape_fitness": null,
+          "termination_reason": "max_evaluations",
+          "target_reached": null
+        }
+      ],
+      "transitions": [
+        {
+          "id": "attractor-transition-0",
+          "island_id": 0,
+          "source_episode_id": "attractor-episode-0-0",
+          "target_episode_id": "attractor-episode-0-1",
+          "source_node_id": "attractor-node-0",
+          "target_node_id": "attractor-node-1",
+          "establishment_gap_evaluations": 100,
+          "skipped_improvements": 0
+        }
+      ],
+      "edges": [
+        {
+          "id": "attractor-edge-0",
+          "island_id": 0,
+          "source_node_id": "attractor-node-0",
+          "target_node_id": "attractor-node-1",
+          "transition_ids": [
+            "attractor-transition-0"
+          ],
+          "transition_count": 1,
+          "establishment_gap_min": 100,
+          "establishment_gap_median": 100.0,
+          "establishment_gap_max": 100
+        }
+      ],
+      "warnings": [],
+      "elapsed_seconds": 0.0
+    }
+  },
+  "empty": {
+    "shapley": {
+      "status": "unavailable",
+      "detail": "Shapley analysis unavailable in this example"
+    },
+    "attractors": {
+      "status": "ready",
+      "analysis_version": 1,
+      "scope": "per-island",
+      "settings": {
+        "enabled": true,
+        "min_stall_evaluations": 100,
+        "coordinate_epsilon": 1e-05
+      },
+      "maximising": false,
+      "matching_rule": "representative-linf-v1",
+      "layout": {
+        "method": "original",
+        "x_axis": "x1",
+        "y_axis": "x2",
+        "representation": "real_vector",
+        "original_dimension": 2,
+        "feature_metric": "l2",
+        "normalisation": "raw-units",
+        "coordinate_scaling": "none",
+        "seed": 0
+      },
+      "coverage": {
+        "observed_evaluations": 2,
+        "unique_evaluations": 2,
+        "included_islands": [
+          0
+        ],
+        "excluded_islands": [],
+        "tail_warnings": [],
+        "unlocated_episodes": 0,
+        "complete": true
+      },
+      "summary": {
+        "island_id": null,
+        "island_count": 1,
+        "episode_count": 0,
+        "completed_count": 0,
+        "censored_count": 0,
+        "location_count": 0,
+        "transition_count": 0,
+        "completed_gap_median": null,
+        "max_observed_gap": null
+      },
+      "island_summaries": [
+        {
+          "island_id": 0,
+          "island_count": 1,
+          "episode_count": 0,
+          "completed_count": 0,
+          "censored_count": 0,
+          "location_count": 0,
+          "transition_count": 0,
+          "completed_gap_median": null,
+          "max_observed_gap": null
+        }
+      ],
+      "nodes": [],
+      "node_usage": [],
+      "episodes": [],
+      "transitions": [],
+      "edges": [],
+      "warnings": [],
+      "elapsed_seconds": 0.0
+    }
+  },
+  "legacy": {
+    "shapley": {
+      "status": "unavailable",
+      "detail": "Shapley analysis unavailable in this example"
+    }
+  }
+}
