@@ -156,10 +156,7 @@ def test_edges_keep_exact_transitions_to_and_from_an_unlocated_episode() -> None
 
 
 def test_shared_locations_keep_island_specific_edges_and_usage() -> None:
-    first = [
-        row._replace(genome_repr=[0, 0] if row.eval_index < 9 else [1, 1])
-        for row in history(9, 9, 8, 8, 8, 7, 7, 7, 7, 6, 6, 6, 6)
-    ]
+    first = [row._replace(genome_repr=[0, 0] if row.eval_index < 9 else [1, 1]) for row in history(9, 9, 8, 8, 8, 7, 7, 7, 7, 6, 6, 6, 6)]
     second = [row._replace(genome_repr=[0, 0] if row.eval_index < 2 else [1, 1]) for row in history(20, 20, 10, 10, 10, island=1)]
     third = history(3, 2, island=2)
     network = _network(first + second + third, metadata(len(first), len(second), len(third)), threshold=2)

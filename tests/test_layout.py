@@ -56,3 +56,16 @@ def test_mds_equals_classical_mds_up_to_axis_sign() -> None:
     positive = eigenvalues[eigenvalues > 1e-9]
     assert projection.variance_kept_2d == pytest.approx(round(positive[:2].sum() / positive.sum(), 6), abs=1e-6)
     assert projection.variance_kept_3d == pytest.approx(round(positive[:3].sum() / positive.sum(), 6), abs=1e-6)
+
+
+def test_method_override_selects_mds_for_l2_without_changing_the_default(monkeypatch: pytest.MonkeyPatch) -> None:
+    monkeypatch.setattr("archipelago.graph.layout.MDS_LANDMARKS", 12)
+    m = matrix(40, 6, seed=2)
+    forced, coords = fit(m, Metric.L2, seed=7, method="mds")
+    mds, expected = fit(m, Metric.JACCARD, seed=7)
+    default, _ = fit(m, Metric.L2, seed=7)
+
+    assert forced.method == mds.method == "mds"
+    assert default.method == "pca"
+    assert np.allclose(coords, expected)
+    assert np.allclose(transform(forced, m), coords)
