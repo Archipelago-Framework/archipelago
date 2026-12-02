@@ -2,6 +2,7 @@ from __future__ import annotations
 
 import hashlib
 import json
+import time
 from collections import defaultdict
 from collections.abc import Sequence
 from dataclasses import dataclass, field
@@ -18,6 +19,8 @@ class EvaluationDeliveries:
 
     first: dict[tuple[int, int], bytes] = field(default_factory=dict)
     conflicts: dict[tuple[int, int], set[bytes]] = field(default_factory=dict)
+    elapsed_seconds: float = 0.0
+    error: str | None = None
 
     def observe(self, row: Evaluation) -> bool:
         key = (row.island_id, row.seq)
@@ -30,6 +33,19 @@ class EvaluationDeliveries:
         if first != fingerprint:
             self.conflicts.setdefault(key, set()).add(fingerprint)
         return False
+
+    def observe_streamed(self, row: Evaluation) -> None:
+        if self.error is not None:
+            return
+        started = time.perf_counter()
+        try:
+            self.observe(row)
+        except Exception as error:  # noqa: BLE001 - analysis diagnostics must not interrupt clustering
+            self.error = f"could not check streamed evaluation deliveries: {error}"
+            self.first.clear()
+            self.conflicts.clear()
+        finally:
+            self.elapsed_seconds += time.perf_counter() - started
 
 
 @dataclass(frozen=True)
