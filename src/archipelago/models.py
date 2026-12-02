@@ -310,7 +310,6 @@ class AttractorSummary(BaseModel):
 
 class AttractorAnalysis(BaseModel):
     status: Literal["ready"] = "ready"
-    analysis_version: Literal[1] = 1
     scope: Literal["per-island"] = "per-island"
     settings: AttractorConfig
     maximising: bool

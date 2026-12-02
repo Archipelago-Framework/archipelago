@@ -6,7 +6,6 @@
     },
     "attractors": {
       "status": "ready",
-      "analysis_version": 1,
       "scope": "per-island",
       "settings": {
         "enabled": true,
@@ -240,7 +239,6 @@
     },
     "attractors": {
       "status": "ready",
-      "analysis_version": 1,
       "scope": "per-island",
       "settings": {
         "enabled": true,
