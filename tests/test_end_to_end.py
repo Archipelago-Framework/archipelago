@@ -280,6 +280,35 @@ def test_attractors_distinguish_a_valid_empty_result_from_disabled_and_invalid_r
     assert isinstance(invalid, ExplainabilityAnalysisUnavailable) and "Expected evaluation index 1" in invalid.detail
 
 
+@pytest.mark.parametrize("streaming", [False, True])
+@pytest.mark.parametrize(
+    ("constant", "boundary", "message"),
+    [
+        ("episodes.MAX_EPISODES", 2, "More than 2 stall episodes qualified"),
+        ("locations.MAX_COORDINATE_CHECKS", 5, "Continuous location matching exceeded 5 coordinate checks"),
+    ],
+)
+def test_attractor_resource_limits_return_unavailable_without_losing_other_results(
+    streaming: bool, constant: str, boundary: int, message: str, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    monkeypatch.setattr(f"archipelago.explainability.attractors.{constant}", boundary)
+
+    def run_with_improvements(size: int) -> SyntheticRun:
+        run = make_run(per_island=size, islands=1)
+        for row in run.rows:
+            index = row["eval_index"]
+            row.update(fitness=-index, genome_repr=[0.0, float(index), 0.0, 0.0], genome_hash=f"hash-{index}")
+        return run
+
+    config = Config(birch=True, attractors={"min_stall_evaluations": 1})
+    accepted = _attractors(_attractor_result(run_with_improvements(3), config, streaming))
+    assert accepted.summary.episode_count == 2
+    oversized = _attractor_result(run_with_improvements(4), config, streaming)
+    unavailable = oversized.explainability.attractors
+    assert isinstance(unavailable, ExplainabilityAnalysisUnavailable) and message in unavailable.detail
+    assert isinstance(oversized.explainability.shapley, ShapleyAttribution) and oversized.graph.nodes.id
+
+
 def test_batch_and_stream_give_the_same_generation_history(run: SyntheticRun, streamed: dict[str, tuple[list[Update], Result]]) -> None:
     batch = cluster_run(run.rows, run.events, STREAM_CONFIG).generation_history
     assert [(s.island_id, s.generation, s.best_fitness) for s in batch] == [(0, 9, 0.0), (1, 9, 1.0), (2, 9, 2.0)]

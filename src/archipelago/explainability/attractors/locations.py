@@ -11,6 +11,7 @@ from ...models import AttractorEpisode
 from .episodes import Stall
 
 CONTINUOUS = frozenset({genome.REAL_VECTOR, genome.REAL_VECTOR_VELOCITY, genome.REAL_VECTOR_SIGMA})
+MAX_COORDINATE_CHECKS = 100_000_000  # Bounds the work when many representatives pass the first-coordinate filter.
 type Location = list[float] | list[int] | str
 
 
@@ -61,14 +62,24 @@ class _ContinuousGroup:
     def __init__(self, width: int):
         self.positions = np.empty((16, width))
         self.representatives: list[Representative] = []
+        self.coordinate_checks = 0
+
+    def _count_checks(self, checks: int) -> None:
+        self.coordinate_checks += checks
+        if self.coordinate_checks > MAX_COORDINATE_CHECKS:
+            raise ValueError(
+                f"Continuous location matching exceeded {MAX_COORDINATE_CHECKS:,} coordinate checks. Increase the minimum stall evaluations and rerun."
+            )
 
     def nearest(self, point: np.ndarray, epsilon: float) -> Representative | None:
         positions = self.positions[: len(self.representatives)]
         # Reject impossible matches using the first coordinate, then compute the exact distance.
+        self._count_checks(len(positions))
         with np.errstate(over="ignore"):
             candidates = np.flatnonzero(np.abs(positions[:, 0] - point[0]) < epsilon)
             if candidates.size == 0:
                 return None
+            self._count_checks(candidates.size * point.size)
             distances = np.max(np.abs(positions[candidates] - point), axis=1)
         # Candidates are in ascending representative ID order, so argmin resolves ties.
         nearest = int(np.argmin(distances))

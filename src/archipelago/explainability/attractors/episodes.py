@@ -4,13 +4,15 @@ import hashlib
 import json
 import time
 from collections import defaultdict
-from collections.abc import Sequence
+from collections.abc import Iterator, Sequence
 from dataclasses import dataclass, field
 from math import isfinite
 
 from ...config import AttractorConfig
 from ...models import AttractorCoverage, AttractorEpisode, AttractorIslandIssue, IslandEnd
 from ...records import Evaluation, RunMeta
+
+MAX_EPISODES = 5_000  # Bounds the size of the episode, node and edge tables.
 
 
 @dataclass
@@ -101,10 +103,9 @@ def _stall(
     )
 
 
-def _stalls(rows: list[Evaluation], maximising: bool, threshold: int, end: IslandEnd | None) -> list[Stall]:
+def _stalls(rows: list[Evaluation], maximising: bool, threshold: int, end: IslandEnd | None) -> Iterator[Stall]:
     if not rows:
-        return []
-    stalls = []
+        return
     incumbent = rows[0]
     ordinal = 0
     for i in range(1, len(rows)):
@@ -112,13 +113,12 @@ def _stalls(rows: list[Evaluation], maximising: bool, threshold: int, end: Islan
         improved = row.fitness > incumbent.fitness if maximising else row.fitness < incumbent.fitness
         if improved:
             if row.eval_index - incumbent.eval_index >= threshold:
-                stalls.append(_stall(incumbent, ordinal, row, completed=True))
+                yield _stall(incumbent, ordinal, row, completed=True)
             incumbent = row
             ordinal += 1
     last = rows[-1]
     if last.eval_index - incumbent.eval_index >= threshold:
-        stalls.append(_stall(incumbent, ordinal, last, completed=False, end=end))
-    return stalls
+        yield _stall(incumbent, ordinal, last, completed=False, end=end)
 
 
 def detect_episodes(
@@ -171,7 +171,10 @@ def detect_episodes(
             reason = f"Island end reports {end.evaluations_total} evaluations but {len(rows)} were observed"
             tail_warnings.append(AttractorIslandIssue(island_id=island, reason=reason))
             end = None
-        stalls.extend(_stalls(rows, meta.maximising, settings.min_stall_evaluations, end))
+        for stall in _stalls(rows, meta.maximising, settings.min_stall_evaluations, end):
+            if len(stalls) >= MAX_EPISODES:
+                raise ValueError(f"More than {MAX_EPISODES:,} stall episodes qualified. Increase the minimum stall evaluations and rerun.")
+            stalls.append(stall)
 
     unique = len(deliveries.first)
     return stalls, AttractorCoverage(
