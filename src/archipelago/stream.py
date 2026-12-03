@@ -30,6 +30,7 @@ from .encoding.features import (
     store_rows,
 )
 from .errors import ClusteringError, SchemaError, UnsupportedEncoding
+from .explainability.attractors.episodes import EvaluationDeliveries
 from .graph.delta import Sent, diff
 from .graph.layout import Projection, fit, layout_info, transform
 from .graph.state import (
@@ -134,6 +135,7 @@ class ClusterStream:
         self._last_clock = 0.0
         self._maximising = False
         self._analyses = explainability.Analyses()
+        self._attractor_deliveries = EvaluationDeliveries() if self.config.attractors.enabled else None
 
         # Every released row, in release order, and where it ended up.
         self._released: list[Evaluation] = []
@@ -180,9 +182,9 @@ class ClusterStream:
         if self._finished:
             raise ClusteringError("this stream is finished; start a new ClusterStream for another run")
         started = time.perf_counter()
-        self._ingest(rows, events)
+        attractor_ingest_seconds = self._ingest(rows, events)
         self._take(release(self._order, self._log, final=False))
-        return self._update(started)
+        return self._update(started + attractor_ingest_seconds)
 
     def finish(self) -> Result:
         if self._finished:
@@ -228,14 +230,18 @@ class ClusterStream:
             island_bests=bests,
             run_best_island=run_best_island,
             convergence=convergence(list(meta.generation_summaries.values()), run_info.maximising, list(meta.island_ends.values())),
-            explainability=explainability.finish(self._analyses, run_info),
+            explainability=explainability.finish(
+                self._analyses,
+                run_info,
+                attractor_context=explainability.AttractorContext(self._released, meta, self.config, self._attractor_deliveries),
+            ),
             malformed_rows=len(self._malformed),
             warnings=self._warnings(),
         )
 
     # --- ingest and release ---
 
-    def _ingest(self, rows: Sequence[Mapping[str, Any]], events: Sequence[Mapping[str, Any]]) -> None:
+    def _ingest(self, rows: Sequence[Mapping[str, Any]], events: Sequence[Mapping[str, Any]]) -> float:
         for event in events:
             if not first_delivery(self._order, event):
                 continue
@@ -250,15 +256,20 @@ class ClusterStream:
                 )
             else:
                 apply_event(self._log, event)
-        # Only a row's first delivery reaches the analyses, as enqueue drops redelivered rows.
+        deliveries = self._attractor_deliveries
+        previous_delivery_seconds = deliveries.elapsed_seconds if deliveries is not None else 0.0
+        # Enqueue drops repeat deliveries. Check for attractor conflicts before it does.
         fresh_rows = []
         for row in rows:
             ev = parse_row(row, self._rows_seen)
             self._rows_seen += 1
+            if deliveries is not None:
+                deliveries.observe_streamed(ev)
             if (ev.island_id, ev.seq) not in self._order.seen_rows:
                 fresh_rows.append(row)
             enqueue(self._order, Item(seq=ev.seq, island=ev.island_id, t_wall=ev.t_wall, row=ev))
         explainability.add(self._analyses, fresh_rows)
+        return deliveries.elapsed_seconds - previous_delivery_seconds if deliveries is not None else 0.0
 
     def _take(self, items: list[Item]) -> None:
         for item in items:

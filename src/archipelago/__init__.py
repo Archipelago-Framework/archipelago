@@ -1,7 +1,17 @@
 from .batch import cluster_run
-from .config import Config
+from .config import AttractorConfig, Config
 from .errors import ClusteringError, SchemaError, UnsupportedEncoding
 from .models import (
+    AttractorAnalysis,
+    AttractorCoverage,
+    AttractorEdge,
+    AttractorEpisode,
+    AttractorIslandIssue,
+    AttractorLayout,
+    AttractorNode,
+    AttractorNodeUsage,
+    AttractorSummary,
+    AttractorTransition,
     ClusteringInfo,
     Convergence,
     ConvergenceLevel,
@@ -46,6 +56,17 @@ from .stream import ClusterStream
 __version__ = "0.3.0"
 
 __all__ = [
+    "AttractorAnalysis",
+    "AttractorConfig",
+    "AttractorCoverage",
+    "AttractorEdge",
+    "AttractorEpisode",
+    "AttractorIslandIssue",
+    "AttractorLayout",
+    "AttractorNode",
+    "AttractorNodeUsage",
+    "AttractorSummary",
+    "AttractorTransition",
     "ClusterStream",
     "ClusteringError",
     "ClusteringInfo",

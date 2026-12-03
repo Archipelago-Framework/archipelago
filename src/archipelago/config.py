@@ -59,6 +59,14 @@ DETAIL_RANGE = (0.5, 2.0)
 LAYOUT_BY_METRIC = {"l2": "pca", "hamming": "pca", "jaccard": "mds"}
 
 
+class AttractorConfig(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+
+    enabled: bool = True
+    min_stall_evaluations: int = Field(default=100, gt=0, strict=True)
+    coordinate_epsilon: float = Field(default=1e-5, gt=0, allow_inf_nan=False, strict=True)
+
+
 # UI-facing settings. At least one stage must be enabled.
 # Stage order is fixed (LSH -> BIRCH -> DenStream); the flags only choose which ones run.
 # None on a distance means auto: measured from the run's own data, then divided by detail.
@@ -101,6 +109,8 @@ class Config(BaseModel):
     # Seeds the LSH projections, MinHash, feature hashing, calibration sampling and MDS
     # landmarks. Keeping it fixed makes the same logs and config give the same result.
     seed: int = Field(default=0, ge=0, le=2**32 - 1)
+
+    attractors: AttractorConfig = Field(default_factory=AttractorConfig)
 
     @model_validator(mode="after")
     def _needs_a_stage(self) -> "Config":

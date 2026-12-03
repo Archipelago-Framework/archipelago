@@ -7,7 +7,8 @@ from typing import Any
 import pytest
 from conftest import SyntheticRun, apply_delta, assert_view_matches, make_run, new_view
 
-from archipelago import ClusterStream, Config, Result, ShapleyAttribution, Update, cluster_run
+from archipelago import AttractorAnalysis, ClusterStream, Config, ExplainabilityAnalysisUnavailable, Result, ShapleyAttribution, Update, cluster_run
+from archipelago.explainability.attractors.episodes import EvaluationDeliveries
 
 STREAM_CONFIG = {"lsh": True, "birch": True, "denstream": True}
 
@@ -83,10 +84,10 @@ def chunks(run: SyntheticRun, order: list[int], size: int, redeliver: int) -> It
     yield [], list(run.end)
 
 
-def stream_through(run: SyntheticRun, order: list[int], size: int, redeliver: int) -> tuple[list[Update], Result]:
+def stream_through(run: SyntheticRun, order: list[int], size: int, redeliver: int, config: Config | None = None) -> tuple[list[Update], Result]:
     with pytest.MonkeyPatch.context() as patch:
         patch.setattr("archipelago.stream.WARMUP_ROWS", 50)
-        stream = ClusterStream(STREAM_CONFIG)
+        stream = ClusterStream(config if config is not None else STREAM_CONFIG)
         updates = [stream.cluster(rows, events) for rows, events in chunks(run, order, size, redeliver)]
         return updates, stream.finish()
 
@@ -102,6 +103,9 @@ def streamed(run: SyntheticRun) -> dict[str, tuple[list[Update], Result]]:
 def scrubbed(result: Result) -> dict[str, Any]:
     dump = result.model_dump()
     dump["clustering"]["elapsed_seconds"] = 0.0
+    attractors = dump["explainability"]["attractors"]
+    if attractors["status"] == "ready":
+        attractors["elapsed_seconds"] = 0.0
     return dump
 
 
@@ -131,6 +135,178 @@ def test_batch_and_stream_give_the_same_attribution(run: SyntheticRun, streamed:
     assert batch.routes.players
     for _, result in streamed.values():
         assert result.explainability.shapley == batch
+
+
+def _attractors(result: Result) -> AttractorAnalysis:
+    analysis = result.explainability.attractors
+    assert isinstance(analysis, AttractorAnalysis), analysis
+    return analysis
+
+
+def _attractor_result(run: SyntheticRun, config: Config, streaming: bool) -> Result:
+    if not streaming:
+        return cluster_run(run.rows, run.events, config)
+    stream = ClusterStream(config)
+    stream.cluster(run.rows, run.events)
+    return stream.finish()
+
+
+def test_batch_and_stream_compute_the_same_attractors_across_clustering_settings_and_replay(run: SyntheticRun) -> None:
+    settings = {"min_stall_evaluations": 3}
+    batch_config = Config(birch=True, attractors=settings)
+    stream_config = Config(**STREAM_CONFIG, denstream_half_life=0.1, attractors=settings)
+    batch = _attractors(cluster_run(run.rows, run.events, batch_config))
+    assert batch.summary.completed_count > 0 and batch.summary.censored_count > 0 and batch.edges
+    assert batch.coverage.complete and batch.coverage.unique_evaluations == 300
+    expected = batch.model_dump(exclude={"elapsed_seconds"})
+    for order, size, redeliver in (([0, 1, 2], 20, 0), ([2, 0, 1], 13, 4)):
+        updates, result = stream_through(run, order, size, redeliver, stream_config)
+        assert all("explainability" not in update.model_dump() for update in updates)
+        assert _attractors(result).model_dump(exclude={"elapsed_seconds"}) == expected
+        assert Result.model_validate_json(result.model_dump_json()).explainability.attractors == result.explainability.attractors
+
+
+def test_stream_conflicts_match_batch_coverage_without_changing_graph_replay(run: SyntheticRun) -> None:
+    config = Config(birch=True, attractors={"min_stall_evaluations": 3})
+    original = next(row for row in run.rows if row["island_id"] == 0)
+    fitness_conflict = {**original, "fitness": -123.0}
+    location_conflict = {**original, "genome_repr": [1, 1, 1, 1]}
+    replay = [original, fitness_conflict, fitness_conflict, location_conflict]
+    batch = _attractors(cluster_run(run.rows + replay, run.events, config))
+
+    stream = ClusterStream(config)
+    stream.cluster(run.rows, run.events)
+    stream.cluster(replay, [])
+    streamed = stream.finish()
+    analysed = _attractors(streamed)
+    baseline = _attractor_result(run, config, streaming=True)
+
+    assert streamed.graph == baseline.graph
+    assert streamed.explainability.shapley == baseline.explainability.shapley
+    assert analysed.model_dump(exclude={"elapsed_seconds"}) == batch.model_dump(exclude={"elapsed_seconds"})
+    assert analysed.coverage.included_islands == [1, 2]
+    assert analysed.coverage.unique_evaluations == 300
+    assert analysed.coverage.observed_evaluations == 302
+    [excluded] = analysed.coverage.excluded_islands
+    assert excluded.island_id == 0 and "Conflicting deliveries" in excluded.reason
+    assert all(episode.island_id != 0 for episode in analysed.episodes)
+
+
+def test_stream_uses_final_direction_and_releases_remaining_rows_for_attractors(monkeypatch: pytest.MonkeyPatch) -> None:
+    monkeypatch.setattr("archipelago.stream.WARMUP_ROWS", 2)
+    run = make_run(per_island=7, islands=2)
+    run.start[0].pop("datasets")
+    for row in run.rows:
+        row["fitness"] = (1, 1, 2, 2, 3, 3, 3)[row["eval_index"]]
+    directional_events = [{**event, "maximising": True} for event in run.end if event["type"] == "generation_end"]
+    config = Config(birch=True, attractors={"min_stall_evaluations": 2})
+
+    stream = ClusterStream(config)
+    update = stream.cluster(run.rows, run.start)
+    assert update.status == "live" and update.clustering.counts.evaluations < len(run.rows)
+    stream.cluster([], directional_events)
+    result = _attractors(stream.finish())
+    batch = _attractors(cluster_run(run.rows, [*run.start, *directional_events], config))
+
+    assert result.maximising and result.coverage.unique_evaluations == len(run.rows)
+    assert [(episode.incumbent_fitness, episode.gap_evaluations) for episode in result.episodes] == [(1, 2), (2, 2), (3, 2)] * 2
+    assert result.model_dump(exclude={"elapsed_seconds"}) == batch.model_dump(exclude={"elapsed_seconds"})
+
+
+@pytest.mark.parametrize("streaming", [False, True])
+def test_malformed_incumbent_changes_stall_history_in_both_modes(streaming: bool) -> None:
+    run = make_run(per_island=7, islands=1)
+    for row, fitness in zip(run.rows, (10, 10, 9, 9, 8, 8, 8), strict=True):
+        row["fitness"] = fitness
+    unreadable = run.rows[2]
+    unreadable.update(genome_repr="AA==", genome_repr_mode="compact")
+    config = Config(birch=True, attractors={"min_stall_evaluations": 2})
+    result = _attractor_result(run, config, streaming)
+    analysed = _attractors(result)
+
+    assert result.malformed_rows == analysed.coverage.unlocated_episodes == 1
+    assert isinstance(result.explainability.shapley, ShapleyAttribution)
+    a, missing, c = analysed.episodes
+    assert (a.end_eval, a.escape_id) == (3, unreadable["individual_id"])
+    assert (missing.start_eval, missing.end_eval, missing.incumbent_fitness, missing.node_id) == (3, 5, 9, None)
+    assert [(t.source_episode_id, t.target_episode_id) for t in analysed.transitions] == [(a.id, missing.id), (missing.id, c.id)]
+    assert analysed.edges == []
+    assert not analysed.coverage.complete
+
+
+@pytest.mark.parametrize("streaming", [False, True])
+@pytest.mark.parametrize(("function", "field"), [("attribute_improvement", "shapley"), ("analyse_attractors", "attractors")])
+def test_explainability_analysis_failures_are_independent(streaming: bool, function: str, field: str, monkeypatch: pytest.MonkeyPatch) -> None:
+    def broken(*args, **kwargs):
+        raise RuntimeError("test failure")
+
+    monkeypatch.setattr(f"archipelago.explainability.{function}", broken)
+    run = make_run(per_island=12, islands=2)
+    config = Config(birch=True, attractors={"min_stall_evaluations": 2})
+    result = _attractor_result(run, config, streaming)
+
+    assert result.graph.nodes.id
+    unavailable = getattr(result.explainability, field)
+    assert isinstance(unavailable, ExplainabilityAnalysisUnavailable) and "test failure" in unavailable.detail
+    if field == "shapley":
+        assert isinstance(result.explainability.attractors, AttractorAnalysis)
+    else:
+        assert isinstance(result.explainability.shapley, ShapleyAttribution)
+
+
+def test_stream_fingerprint_failure_only_disables_attractors(run: SyntheticRun, monkeypatch: pytest.MonkeyPatch) -> None:
+    def broken(*args, **kwargs):
+        raise TypeError("test fingerprint failure")
+
+    monkeypatch.setattr(EvaluationDeliveries, "observe", broken)
+    result = _attractor_result(run, Config(birch=True), streaming=True)
+    unavailable = result.explainability.attractors
+    assert isinstance(unavailable, ExplainabilityAnalysisUnavailable) and "test fingerprint failure" in unavailable.detail
+    assert result.graph.nodes.id and isinstance(result.explainability.shapley, ShapleyAttribution)
+
+
+@pytest.mark.parametrize("streaming", [False, True])
+def test_attractors_distinguish_a_valid_empty_result_from_disabled_and_invalid_runs(streaming: bool) -> None:
+    run = make_run(per_island=5, islands=1)
+    config = Config(birch=True)
+    empty = _attractors(_attractor_result(run, config, streaming))
+    assert empty.status == "ready" and empty.episodes == [] and empty.coverage.complete
+
+    disabled = _attractor_result(run, Config(birch=True, attractors={"enabled": False}), streaming).explainability.attractors
+    assert isinstance(disabled, ExplainabilityAnalysisUnavailable) and "disabled" in disabled.detail
+
+    run.rows.pop(1)
+    invalid = _attractor_result(run, config, streaming).explainability.attractors
+    assert isinstance(invalid, ExplainabilityAnalysisUnavailable) and "Expected evaluation index 1" in invalid.detail
+
+
+@pytest.mark.parametrize("streaming", [False, True])
+@pytest.mark.parametrize(
+    ("constant", "boundary", "message"),
+    [
+        ("episodes.MAX_EPISODES", 2, "More than 2 stall episodes qualified"),
+        ("locations.MAX_COORDINATE_CHECKS", 5, "Continuous location matching exceeded 5 coordinate checks"),
+    ],
+)
+def test_attractor_resource_limits_return_unavailable_without_losing_other_results(
+    streaming: bool, constant: str, boundary: int, message: str, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    monkeypatch.setattr(f"archipelago.explainability.attractors.{constant}", boundary)
+
+    def run_with_improvements(size: int) -> SyntheticRun:
+        run = make_run(per_island=size, islands=1)
+        for row in run.rows:
+            index = row["eval_index"]
+            row.update(fitness=-index, genome_repr=[0.0, float(index), 0.0, 0.0], genome_hash=f"hash-{index}")
+        return run
+
+    config = Config(birch=True, attractors={"min_stall_evaluations": 1})
+    accepted = _attractors(_attractor_result(run_with_improvements(3), config, streaming))
+    assert accepted.summary.episode_count == 2
+    oversized = _attractor_result(run_with_improvements(4), config, streaming)
+    unavailable = oversized.explainability.attractors
+    assert isinstance(unavailable, ExplainabilityAnalysisUnavailable) and message in unavailable.detail
+    assert isinstance(oversized.explainability.shapley, ShapleyAttribution) and oversized.graph.nodes.id
 
 
 def test_batch_and_stream_give_the_same_generation_history(run: SyntheticRun, streamed: dict[str, tuple[list[Update], Result]]) -> None:

@@ -52,6 +52,7 @@ class RunMeta:
     generation_summaries: dict[tuple[int, int], GenerationSummary] = field(default_factory=dict)
     island_ends: dict[int, IslandEnd] = field(default_factory=dict)
     stagnation_generations: int | None = None
+    objective_direction_recorded: bool = False
 
 
 @dataclass(frozen=True)
@@ -227,7 +228,7 @@ def run_meta(log: EventLog) -> RunMeta:
         raise SchemaError("no run_start event")
     datasets = start.get("datasets") or {}
     migration = start.get("migration") or {}
-    maximising = log.maximising if log.maximising is not None else datasets.get("maximising", False)
+    maximising = log.maximising if log.maximising is not None else datasets.get("maximising")
     return RunMeta(
         run_id=str(_require(start, "run_id")),
         algorithm=str(_require(start, "algorithm")),
@@ -245,6 +246,7 @@ def run_meta(log: EventLog) -> RunMeta:
         generation_summaries=dict(log.generation_summaries),
         island_ends=dict(log.island_ends),
         stagnation_generations=_optional_int(((start.get("config") or {}).get("termination") or {}).get("stagnation_generations")),
+        objective_direction_recorded=isinstance(maximising, bool),
     )
 
 

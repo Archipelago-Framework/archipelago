@@ -2,6 +2,7 @@ from __future__ import annotations
 
 from collections.abc import Callable
 from dataclasses import dataclass
+from typing import Literal
 
 import numpy as np
 from sklearn.decomposition import PCA
@@ -67,15 +68,14 @@ def _mds(matrix: np.ndarray, seed: int) -> tuple[Callable[[np.ndarray], np.ndarr
     return raw, variance
 
 
-# Fit a projection on these rows (PCA or MDS, picked from the metric). Returns it with the rows'
-# scaled coordinates.
-def fit(matrix: np.ndarray, metric: Metric, seed: int) -> tuple[Projection, np.ndarray]:
+# Fit a projection and return it with the scaled coordinates. The metric supplies the default method.
+def fit(matrix: np.ndarray, metric: Metric, seed: int, *, method: Literal["pca", "mds"] | None = None) -> tuple[Projection, np.ndarray]:
     if matrix.shape[0] < 2 or matrix.shape[1] == 0:
         zeros = np.zeros(COMPONENTS)
         projection = Projection("none", lambda rows: np.zeros((rows.shape[0], COMPONENTS)), zeros, zeros, 0.0, 0.0)
         return projection, np.zeros((matrix.shape[0], COMPONENTS))
 
-    method = LAYOUT_BY_METRIC[metric.value]
+    method = method if method is not None else LAYOUT_BY_METRIC[metric.value]
     raw, variance = _mds(matrix, seed) if method == "mds" else _pca(matrix, seed)
     coords = raw(matrix)
     low = coords.min(axis=0)
