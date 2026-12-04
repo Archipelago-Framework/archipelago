@@ -1,7 +1,8 @@
 """Attach raw evaluation and copy evidence to the final STN membership."""
 
-from collections.abc import Iterable
+from collections.abc import Iterable, Iterator
 from dataclasses import replace
+from itertools import groupby
 from math import isclose, isfinite
 from typing import Literal
 
@@ -38,6 +39,35 @@ def _target_hit(meta: RunMeta, row: Evaluation, target: float | None) -> bool:
         and (not isinstance(bounds, list) or len(coordinates) == len(bounds))
         and all(type(value) in (int, float) and value == 0 for value in coordinates)
     )
+
+
+def _island_rows(
+    rows: list[Evaluation], by_id: dict[str, Evaluation], migration: dict[str, str], sign: int
+) -> Iterator[tuple[Evaluation, dict[str, tuple[Evaluation, str]]]]:
+    recipients = {by_id[identifier].island_id for identifier in migration if identifier in by_id}
+    for island, group in groupby(rows, key=lambda row: row.island_id):
+        descendants: dict[str, tuple[Evaluation, str]] = {}
+        if island not in recipients:
+            for row in group:
+                yield row, descendants
+            continue
+        island_rows = list(group)
+        for row in reversed(island_rows):
+            if row.individual_id in migration:
+                continue
+            best, _ = descendants.get(row.individual_id, (row, ""))
+            if (sign * row.fitness, row.eval_index) <= (sign * best.fitness, best.eval_index):
+                best = row
+            for parent_id in row.parent_ids:
+                parent = by_id.get(parent_id)
+                if parent is None or parent.island_id != island or parent.eval_index >= row.eval_index:
+                    continue
+                current = descendants.get(parent_id)
+                if current is None or (sign * best.fitness, best.eval_index) < (sign * current[0].fitness, current[0].eval_index):
+                    descendants[parent_id] = best, row.individual_id
+        for row in island_rows:
+            yield row, descendants
+        descendants.clear()
 
 
 def build_lon(
@@ -115,29 +145,13 @@ def build_lon(
             target_hit=_target_hit(meta, row, target) if project and target is not None else None,
         )
 
-    # Scan in reverse so each evaluation can propagate its best same-island descendant to its recorded parents.
-    descendants: dict[str, tuple[Evaluation, str]] = {}
-    for row in reversed(rows):
-        if row.individual_id in migration:
-            continue
-        best, _ = descendants.get(row.individual_id, (row, ""))
-        if (sign * row.fitness, row.eval_index) <= (sign * best.fitness, best.eval_index):
-            best = row
-        for parent_id in row.parent_ids:
-            parent = by_id.get(parent_id)
-            if parent is None or parent.island_id != row.island_id or parent.eval_index >= row.eval_index:
-                continue
-            current = descendants.get(parent_id)
-            if current is None or (sign * best.fitness, best.eval_index) < (sign * current[0].fitness, current[0].eval_index):
-                descendants[parent_id] = best, row.individual_id
-
     best_by_island: dict[int, Evaluation] = {}
     best_before: dict[tuple[int, str], Evaluation | None] = {}
     hits, target_copies, local_hits, checked = 0, 0, 0, 0
     target_clusters, local_clusters = set(), set()
     local_optima: set[str] = set()
     copies = []
-    for row in rows:
+    for row, descendants in _island_rows(rows, by_id, migration, sign):
         identifier = row.individual_id
         node = cluster(identifier)
         if _target_hit(meta, row, target):
