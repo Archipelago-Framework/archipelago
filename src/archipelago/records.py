@@ -77,6 +77,8 @@ class RunMeta:
     island_ends: dict[int, IslandEnd] = field(default_factory=dict)
     stagnation_generations: int | None = None
     objective_direction_recorded: bool = False
+    reference_benchmark_params: dict[str, Any] | None = None
+    reference_algorithm_params: dict[str, Any] = field(default_factory=dict)
     landscape: dict[str, Any] = field(default_factory=dict)
     known_optimum: float | None = None
     instance: str | None = None
@@ -327,6 +329,8 @@ def run_meta(log: EventLog) -> RunMeta:
         budget_per_island=_optional_int(start.get("evaluation_budget_per_island")),
         genome_encoding=log.first_island.get("genome_encoding") if log.first_island else None,
         benchmark_params=dict((log.first_island or {}).get("benchmark_params") or {}),
+        reference_benchmark_params=config.get("benchmark_params") if isinstance(config.get("benchmark_params"), dict) else None,
+        reference_algorithm_params=config.get("algorithm_params") if isinstance(config.get("algorithm_params"), dict) else {},
         landscape=landscape if isinstance(landscape, dict) else {},
         known_optimum=datasets.get("known_optimum"),
         instance=datasets.get("instance_sha256"),

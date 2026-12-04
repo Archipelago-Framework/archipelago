@@ -2,11 +2,66 @@ import pytest
 
 from archipelago import ClusterStream, Config, cluster_run
 from archipelago.config import DEFAULT_TSP_REFERENCE, ReferenceSamplingConfig, TSPReferenceConfig
+from archipelago.landscape import landscape_for
+from archipelago.reference_instances import reference_instance
 
 COST = [[min(abs(a - b), 6 - abs(a - b)) for b in range(6)] for a in range(6)]
 BEST = [0, 1, 2, 3, 4, 5]
 ROUGH = [0, 3, 1, 5, 2, 4]
 MID = [0, 2, 1, 3, 4, 5]
+
+
+@pytest.mark.parametrize("stream", [False, True])
+@pytest.mark.parametrize("matching_asset", [False, True])
+def test_reference_uses_the_existing_tsp_run_records(stream, matching_asset):
+    digest = "e103100c1cf31dfc06be95a9d04011b5a8753bb65a3339594ca34404e574bdf5"
+    params = {"instance_file": "benchmarks/data/tsp/kroA100.tsp"}
+    instance = reference_instance("tsp", params, {}, digest)
+    assert instance is not None
+    objective = landscape_for(instance["snapshot"], False)
+    assert objective is not None
+    tour = list(objective.nearest_neighbor(0))
+    evaluation = {
+        "individual_id": "leader",
+        "island_id": 0,
+        "seq": 0,
+        "eval_index": 0,
+        "generation": 0,
+        "t_wall": 0,
+        "fitness": objective.score(tuple(tour)),
+        "parent_ids": [],
+        "genome_encoding": "permutation",
+        "genome_repr_mode": "full",
+        "genome_repr": tour,
+        "genome_hash": "leader",
+    }
+    events = [
+        {
+            "type": "run_start",
+            "run_id": "original-runner",
+            "algorithm": "ga",
+            "benchmark": "tsp",
+            "config": {"benchmark_params": params},
+            "datasets": {"instance_sha256": digest if matching_asset else "0" * 64},
+        },
+        {"type": "generation_end", "island_id": 0, "generation": 0, "best_individual_id": "leader", "best_fitness": evaluation["fitness"]},
+    ]
+    config = Config(birch=True, tsp_reference=TSPReferenceConfig(random_starts=1, nearest_neighbor_starts=0, trials_per_start=1))
+    if stream:
+        worker = ClusterStream(config)
+        worker.cluster([evaluation], events)
+        result = worker.finish()
+    else:
+        result = cluster_run([evaluation], events, config)
+    assert result.lon is not None
+    if matching_asset:
+        assert result.lon.target == 21282
+        assert result.lon.reference is not None
+        assert result.lon.trajectory is not None and result.lon.trajectory.checkpoints[0].node_id is not None
+    else:
+        assert result.lon.target is None
+        assert result.lon.reference is None
+        assert result.lon.trajectory is None
 
 
 def row(identifier, island, index, seq, tour, parents=()):

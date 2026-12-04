@@ -1,6 +1,7 @@
 """Attach raw evaluation and copy evidence to the final STN membership."""
 
 from collections.abc import Iterable
+from dataclasses import replace
 from math import isclose, isfinite
 from typing import Literal
 
@@ -9,11 +10,12 @@ from .encoding.features import DECODE_ERRORS
 from .encoding.genome import REAL_VECTOR, REAL_VECTOR_SIGMA, REAL_VECTOR_VELOCITY, decode, position
 from .escape_lon import build_escape_lon
 from .graph.state import GraphState
-from .island_lon import Basin, build_island_lon, uses_operator_sample
+from .island_lon import EXHAUSTIVE_OPERATOR_BUDGET, Basin, build_island_lon, uses_operator_sample
 from .lon_adapter import adapter_for
 from .lon_comparison import compare_lons, reference_topology
 from .models import LonAnalysis, LonCopy, LonExperiment, LonPoint
-from .records import Evaluation, RunMeta, pre_receipt_leader
+from .records import Evaluation, RunMeta, _config_id, pre_receipt_leader
+from .reference_instances import reference_instance
 from .trajectory_lon import build_trajectory
 
 
@@ -46,12 +48,7 @@ def build_lon(
     tsp_reference: TSPReferenceConfig = DEFAULT_TSP_REFERENCE,
     reference_sampling: ReferenceSamplingConfig = DEFAULT_REFERENCE_SAMPLING,
 ) -> LonAnalysis:
-    target = meta.known_optimum
-    if target is None or type(target) not in (int, float) or not isfinite(target):
-        target = None
     sign = -1 if meta.maximising else 1
-    adapter = adapter_for(meta, tsp_reference, reference_sampling)
-    audit_all_locals = bool(adapter and adapter.audit_all and not uses_operator_sample(meta))
     # The stream supplies raw ordered arrival pairs separately from its finalized metadata.
     arrivals = tuple(dict.fromkeys(pairs))
     migration = {arrival: source for source, arrival in arrivals}
@@ -59,6 +56,26 @@ def build_lon(
         (row for row in evaluations if isfinite(row.fitness)),
         key=lambda row: (row.island_id, row.eval_index, row.seq),
     )
+    recovered = None
+    if not meta.landscape and meta.reference_benchmark_params is not None:
+        recovered = reference_instance(meta.benchmark, meta.reference_benchmark_params, meta.reference_algorithm_params, meta.instance)
+    if recovered is not None:
+        snapshot = recovered["snapshot"]
+        candidate = replace(meta, landscape=snapshot, known_optimum=recovered["target"], landscape_id=_config_id(snapshot, set()))
+        adapter = adapter_for(candidate, tsp_reference, reference_sampling)
+        # Some stock instances have no file digest in older logs. Check the recorded scores before using the snapshot.
+        if adapter is not None and rows and all(adapter.exact(row) is not None for row in rows[:8]):
+            meta = candidate
+        else:
+            adapter = None
+    else:
+        adapter = adapter_for(meta, tsp_reference, reference_sampling)
+    target = meta.known_optimum
+    if target is None or type(target) not in (int, float) or not isfinite(target):
+        target = None
+    audit_all_locals = bool(adapter and adapter.audit_all and not uses_operator_sample(meta))
+    if recovered is not None and not meta.selected_offspring and len(rows) > EXHAUSTIVE_OPERATOR_BUDGET:
+        audit_all_locals = False
     by_id = {row.individual_id: row for row in rows}
 
     def cluster(identifier: str) -> int | None:
@@ -187,12 +204,11 @@ def build_lon(
             )
         if previous is None or sign * row.fitness < sign * previous.fitness:
             best_by_island[row.island_id] = row
-
     best = min(rows, key=lambda row: sign * row.fitness, default=None)
     reference = island = trajectory = comparison = topology = None
     if adapter is not None:
         trajectory, windows = build_trajectory(meta, by_id, arrivals, project_row, adapter.exact, cluster, target)
-        if trajectory is None or not meta.leader_migrant_ancestors:
+        if trajectory is None or (recovered is None and not meta.leader_migrant_ancestors):
             island = build_island_lon(rows, arrivals, project_row, target, meta)
             if island is not None:
                 expressions = {basin.id: basin.expression for basin in projected.values() if basin and basin.expression is not None}
