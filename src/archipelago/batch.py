@@ -217,9 +217,7 @@ def _cluster_run(
         island_bests=bests,
         run_best_island=run_best_island,
         convergence=convergence(list(run.meta.generation_summaries.values()), run.meta.maximising, list(run.meta.island_ends.values())),
-        explainability=explainability.finish(
-            analyses, run_info, attractor_context=explainability.AttractorContext(run.evaluations, run.meta, config)
-        ),
+        explainability=explainability.finish(analyses, run_info, run.evaluations, run.meta, config),
         malformed_rows=len(malformed),
         warnings=warnings,
     )

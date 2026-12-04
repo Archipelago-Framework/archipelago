@@ -216,7 +216,6 @@ class AttractorEpisode(BaseModel):
     escape_id: str | None = None
     escape_fitness: float | None = None
     termination_reason: str | None = None
-    target_reached: bool | None = None
 
 
 class AttractorNode(BaseModel):
@@ -272,7 +271,7 @@ class AttractorLayout(BaseModel):
     method: Literal["original", "pca", "mds", "none"]
     x_axis: str
     y_axis: str
-    representation: str | None
+    representation: str
     original_dimension: int | None
     feature_metric: Literal["l2", "hamming", "jaccard"] | None
     normalisation: Literal["benchmark-bounds", "raw-units", "feature-adapter", "none"]
@@ -286,9 +285,6 @@ class AttractorIslandIssue(BaseModel):
 
 
 class AttractorCoverage(BaseModel):
-    # Identical deliveries are counted once. Conflicting payloads share one evaluation key.
-    observed_evaluations: int
-    unique_evaluations: int
     included_islands: list[int]
     excluded_islands: list[AttractorIslandIssue]
     tail_warnings: list[AttractorIslandIssue]
@@ -310,10 +306,9 @@ class AttractorSummary(BaseModel):
 
 class AttractorAnalysis(BaseModel):
     status: Literal["ready"] = "ready"
-    scope: Literal["per-island"] = "per-island"
     settings: AttractorConfig
     maximising: bool
-    matching_rule: Literal["representative-linf-v1", "exact-decoded-v1"]
+    matching_rule: Literal["representative-linf", "exact-decoded"]
     layout: AttractorLayout
     coverage: AttractorCoverage
     summary: AttractorSummary
@@ -329,9 +324,7 @@ class AttractorAnalysis(BaseModel):
 
 class Explainability(BaseModel):
     shapley: Annotated[ShapleyAttribution | ExplainabilityAnalysisUnavailable, Field(discriminator="status")]
-    attractors: Annotated[AttractorAnalysis | ExplainabilityAnalysisUnavailable, Field(discriminator="status")] = Field(
-        default_factory=lambda: ExplainabilityAnalysisUnavailable(detail="Attractor analysis was not recorded for this result")
-    )
+    attractors: Annotated[AttractorAnalysis | ExplainabilityAnalysisUnavailable, Field(discriminator="status")]
 
 
 # Migrants that went from one island to another, counted from the migration events.

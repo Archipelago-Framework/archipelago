@@ -81,10 +81,10 @@ def test_projected_empty_single_and_identical_features_have_finite_layouts(monke
     monkeypatch.setattr(layout, "fit", unexpected_fit)
     info, positions = layout.build_layout([], "real_vector", {"dimension": 3}, seed=0)
     assert (info.method, info.original_dimension, info.normalisation, positions) == ("mds", 3, "raw-units", [])
-    assert layout.build_layout([], None, {}, seed=0)[0].method == "none"
+    assert layout.build_layout([], "real_vector", {}, seed=0)[0].method == "none"
 
     representatives = _representatives("real_vector", [[1.0, 2.0, 3.0]], {})
-    single, one = layout.build_layout(representatives, None, {}, seed=0)
+    single, one = layout.build_layout(representatives, "real_vector", {}, seed=0)
     assert (single.method, single.representation, single.original_dimension, one) == ("mds", "real_vector", 3, [(0.0, 0.0)])
 
     # A rotated tour has a distinct decoded location and the same undirected edge features.

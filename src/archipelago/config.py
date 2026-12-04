@@ -62,7 +62,6 @@ LAYOUT_BY_METRIC = {"l2": "pca", "hamming": "pca", "jaccard": "mds"}
 class AttractorConfig(BaseModel):
     model_config = ConfigDict(extra="forbid")
 
-    enabled: bool = True
     min_stall_evaluations: int = Field(default=100, gt=0, strict=True)
     coordinate_epsilon: float = Field(default=1e-5, gt=0, allow_inf_nan=False, strict=True)
 

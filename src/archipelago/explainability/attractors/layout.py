@@ -39,11 +39,9 @@ def _project(matrix: np.ndarray, metric: Metric, seed: int, method: Literal["mds
 
 
 def build_layout(
-    representatives: Sequence[Representative], encoding: str | None, params: dict[str, Any], seed: int
+    representatives: Sequence[Representative], encoding: str, params: dict[str, Any], seed: int
 ) -> tuple[AttractorLayout, list[tuple[float, float]]]:
     """Fit once over all representatives and return positions in representative order."""
-    if encoding is None and representatives:
-        encoding = representatives[0].encoding
     dimension = expected_dimension(encoding, params)
     if dimension is None and encoding != genome.EXPRESSION_TREE:
         dimensions = {len(rep.location) for rep in representatives}
@@ -51,7 +49,7 @@ def build_layout(
             (dimension,) = dimensions
 
     continuous = encoding in CONTINUOUS
-    if encoding is None or (continuous and dimension is None):
+    if continuous and dimension is None:
         return AttractorLayout(
             method="none",
             x_axis="x",

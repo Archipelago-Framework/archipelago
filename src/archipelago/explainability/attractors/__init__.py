@@ -8,25 +8,19 @@ from collections.abc import Sequence
 from ...config import Config
 from ...models import AttractorAnalysis, ExplainabilityAnalysisUnavailable
 from ...records import Evaluation, RunMeta
-from .episodes import EvaluationDeliveries, detect_episodes
+from .episodes import detect_episodes
 from .layout import build_layout
 from .locations import CONTINUOUS, assign_locations
 from .network import build_network
 
 
-def analyse_attractors(
-    evaluations: Sequence[Evaluation], meta: RunMeta, config: Config, deliveries: EvaluationDeliveries | None = None
-) -> AttractorAnalysis | ExplainabilityAnalysisUnavailable:
+def analyse_attractors(evaluations: Sequence[Evaluation], meta: RunMeta, config: Config) -> AttractorAnalysis | ExplainabilityAnalysisUnavailable:
     started = time.perf_counter()
     settings = config.attractors
-    if not settings.enabled:
-        return ExplainabilityAnalysisUnavailable(detail="Attractor analysis is disabled")
     if not meta.objective_direction_recorded:
         return ExplainabilityAnalysisUnavailable(detail="Attractor analysis unavailable: objective direction was not recorded")
-    if deliveries is not None and deliveries.error is not None:
-        return ExplainabilityAnalysisUnavailable(detail=f"Attractor analysis unavailable: {deliveries.error}")
 
-    stalls, coverage = detect_episodes(evaluations, meta, settings, deliveries)
+    stalls, coverage = detect_episodes(evaluations, meta, settings)
     warnings = [f"Island {issue.island_id}: {issue.reason}" for issue in (*coverage.excluded_islands, *coverage.tail_warnings)]
     if not coverage.included_islands:
         detail = "Attractor analysis unavailable: no island has an analysable evaluation history"
@@ -45,11 +39,10 @@ def analyse_attractors(
         warnings.append(f"Qualifying episodes without a usable location: {coverage.unlocated_episodes}")
     layout, coordinates = build_layout(representatives, encoding, meta.benchmark_params, config.seed)
     network = build_network(episodes, representatives, coordinates, coverage.included_islands)
-    ingest_seconds = deliveries.elapsed_seconds if deliveries is not None else 0.0
     return AttractorAnalysis(
         settings=settings,
         maximising=meta.maximising,
-        matching_rule="representative-linf-v1" if encoding in CONTINUOUS else "exact-decoded-v1",
+        matching_rule="representative-linf" if encoding in CONTINUOUS else "exact-decoded",
         layout=layout,
         coverage=coverage,
         summary=network.summary,
@@ -60,5 +53,5 @@ def analyse_attractors(
         transitions=network.transitions,
         edges=network.edges,
         warnings=warnings,
-        elapsed_seconds=time.perf_counter() - started + ingest_seconds,
+        elapsed_seconds=time.perf_counter() - started,
     )

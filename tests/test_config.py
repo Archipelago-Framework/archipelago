@@ -2,7 +2,7 @@ import pytest
 from conftest import make_run
 from pydantic import ValidationError
 
-from archipelago import AttractorConfig, ClusterStream, Config, cluster_run
+from archipelago import ClusterStream, Config, cluster_run
 
 
 def test_config_requires_an_enabled_stage() -> None:
@@ -41,13 +41,6 @@ def test_seed_boundaries_work_in_both_modes(seed: int, streaming: bool) -> None:
 
     assert result.clustering.counts.rows_clustered == 20
     assert result.clustering.counts.nodes > 0
-
-
-def test_attractor_settings_default_and_round_trip() -> None:
-    assert Config(lsh=True).attractors == AttractorConfig(enabled=True, min_stall_evaluations=100, coordinate_epsilon=1e-5)
-    config = Config.model_validate({"lsh": True, "attractors": {"enabled": False, "min_stall_evaluations": 25, "coordinate_epsilon": 0.01}})
-    assert Config.model_validate_json(config.model_dump_json()) == config
-    assert config.attractors == AttractorConfig(enabled=False, min_stall_evaluations=25, coordinate_epsilon=0.01)
 
 
 @pytest.mark.parametrize(

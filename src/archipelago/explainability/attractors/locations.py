@@ -23,7 +23,7 @@ class Representative:
     episode: AttractorEpisode
 
 
-def expected_dimension(encoding: str | None, params: dict[str, Any]) -> int | None:
+def expected_dimension(encoding: str, params: dict[str, Any]) -> int | None:
     if encoding == genome.EXPRESSION_TREE:
         return None
     name = {genome.BITSTRING: "num_items", genome.PERMUTATION: "num_cities"}.get(encoding, "dimension")

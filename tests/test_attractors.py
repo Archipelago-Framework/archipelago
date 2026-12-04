@@ -38,7 +38,7 @@ def test_exact_threshold_counts_ties_and_repeated_genomes_as_evaluations() -> No
     stalls, coverage = detect_episodes(rows + [rows[0], rows[-1]], attractor_metadata(len(rows)), AttractorConfig())
     [stall] = stalls
     assert (stall.episode.start_eval, stall.episode.gap_evaluations, stall.episode.escape_id) == (100, 100, "i0-200")
-    assert coverage.observed_evaluations == coverage.unique_evaluations == len(rows)
+    assert coverage.complete
 
 
 @pytest.mark.parametrize(
@@ -49,7 +49,6 @@ def test_exact_threshold_counts_ties_and_repeated_genomes_as_evaluations() -> No
         (lambda rows: [*rows, rows[1]._replace(seq=50)], "Expected evaluation index 2"),
         (lambda rows: [rows[0]._replace(seq=8), *rows[1:]], "Evaluation sequence is out of order"),
         (lambda rows: [rows[0]._replace(fitness=float("nan")), *rows[1:]], "Non-finite fitness"),
-        (lambda rows: [*rows, rows[0]._replace(fitness=10)], "Conflicting deliveries"),
     ],
 )
 def test_invalid_island_is_excluded_while_other_islands_are_analysed(change, reason) -> None:
@@ -63,14 +62,14 @@ def test_invalid_island_is_excluded_while_other_islands_are_analysed(change, rea
     assert [stall.episode.island_id for stall in stalls] == [1]
 
 
-@pytest.mark.parametrize(("total", "reason", "target"), [(3, "target_fitness_reached", True), (6, "target_fitness_reached", True), (2, None, None)])
-def test_terminal_gap_is_censored_at_last_observation(total, reason, target) -> None:
+@pytest.mark.parametrize(("total", "reason"), [(3, "target_fitness_reached"), (6, "target_fitness_reached"), (2, None)])
+def test_terminal_gap_is_censored_at_last_observation(total, reason) -> None:
     meta = attractor_metadata(total)
     meta.island_ends[0].termination_reason = "target_fitness_reached"
     [stall], coverage = detect_episodes(attractor_history(3, 3, 3), meta, AttractorConfig(min_stall_evaluations=2))
     episode = stall.episode
     assert (episode.end_eval, episode.gap_evaluations, episode.status, episode.escape_id) == (3, 2, "censored", None)
-    assert (episode.termination_reason, episode.target_reached) == (reason, target)
+    assert episode.termination_reason == reason
     assert bool(coverage.tail_warnings) == (total != 3)
 
 

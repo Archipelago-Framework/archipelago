@@ -8,7 +8,7 @@ import pytest
 
 from archipelago import Explainability, ExplainabilityAnalysisUnavailable, RunInfo, ShapleyAttribution, ShapleyGame
 from archipelago import explainability as explainability_mod
-from archipelago.explainability import Analyses, add, finish
+from archipelago.explainability import Analyses, add, shapley_result
 from archipelago.explainability import shapley as shapley_mod
 from archipelago.explainability.lineage import lineage_row
 from archipelago.explainability.shapley import attribute_improvement, shapley_values
@@ -27,7 +27,7 @@ def run_info(maximising: bool = False) -> RunInfo:
 def analyse(rows: list[Row], maximising: bool = False) -> ShapleyAttribution | ExplainabilityAnalysisUnavailable:
     analyses = Analyses()
     add(analyses, rows)
-    return finish(analyses, run_info(maximising)).shapley
+    return shapley_result(analyses, run_info(maximising))
 
 
 def unavailable(rows: list[Row], maximising: bool = False) -> str:
@@ -53,7 +53,7 @@ def test_parent_ids_produce_complementary_credit_without_genomes() -> None:
     ]
     analyses = Analyses()
     add(analyses, rows)
-    result = finish(analyses, run_info()).shapley
+    result = shapley_result(analyses, run_info())
     assert isinstance(result, ShapleyAttribution)
     assert values(result.islands) == [45, 45]
     assert [player.player for player in result.routes.players] == [(0, 1)]
@@ -63,7 +63,7 @@ def test_parent_ids_produce_complementary_credit_without_genomes() -> None:
 
 def test_ready_and_unavailable_results_round_trip_through_json() -> None:
     for result in (analyse([row("a", 0, 10, operator="init"), row("b", 0, 5, ["a"])]), analyse([])):
-        explainability = Explainability(shapley=result)
+        explainability = Explainability(shapley=result, attractors=ExplainabilityAnalysisUnavailable(detail="not part of this test"))
         assert Explainability.model_validate_json(explainability.model_dump_json()) == explainability
 
 
@@ -74,7 +74,7 @@ def test_chunking_and_original_input_mutation_do_not_change_lineage() -> None:
     add(analyses, [initial])
     add(analyses, [child])
     child["parent_ids"].append("not-recorded")
-    result = finish(analyses, run_info()).shapley
+    result = shapley_result(analyses, run_info())
     assert isinstance(result, ShapleyAttribution)
     assert result.islands.full_value == 75
 
