@@ -2,7 +2,7 @@ from typing import Annotated, Literal
 
 from pydantic import BaseModel, Field
 
-from .config import AttractorConfig
+from .config import AttractorConfig, TSPReferenceConfig
 
 # The graph models hold tens of thousands of list elements. They are built with
 # model_construct() from lists that are already clean, so pydantic never re-validates them.
@@ -411,6 +411,282 @@ class Convergence(BaseModel):
     levels: list[ConvergenceLevel]
 
 
+class LonPoint(BaseModel):
+    id: str
+    island: int
+    evaluation: int
+    generation: int
+    fitness: float
+    cluster: int | None
+    basin: str | None = None
+    basin_fitness: float | None = None
+    target_hit: bool | None = None
+
+
+class LonCopy(BaseModel):
+    id: str
+    transfer: str
+    source: LonPoint | None
+    arrival: LonPoint
+    before: LonPoint | None
+    before_source: Literal["receiver_leader", "historical_best"] | None = None
+    follow_up: LonPoint | None
+    path: list[LonPoint]
+    same_genome: bool | None
+
+
+class LonNode(BaseModel):
+    id: str
+    fitness: float
+    x: float
+    y: float
+    strength: int
+    category: Literal[
+        "global", "global_funnel", "suboptimal_sink", "suboptimal_funnel", "sampled", "sampled_sink", "observed", "observed_sink", "untested"
+    ]
+
+
+class LonReferenceBatch(BaseModel):
+    starting_region: str
+    starts: int
+    trials_per_start: int
+
+
+class LonReferenceSampling(BaseModel):
+    seed: int
+    perturbations_per_trial: int
+    batches: list[LonReferenceBatch]
+    schedule_version: Literal["v1"] | None = None
+    local_search_timing: Literal["after_trial", "after_each_move"] | None = None
+
+
+class LonReference(BaseModel):
+    method: str
+    nodes: list[LonNode]
+    edges: list[tuple[str, str, int]]
+    # Neutral connections observed between sampled optima. None identifies a legacy result.
+    neutral_edges: list[tuple[str, str, int]] | None = None
+    sampling_plan: LonReferenceSampling | None = None
+
+
+class TrajectoryLonNode(LonNode):
+    lo_vector: list[int | float] | str
+    first_seen_gen: int
+    visiting_islands: list[int]
+    total_dwell_gens: int
+    dwell_by_island: dict[int, int]
+
+
+class LonCheckpoint(BaseModel):
+    island: int
+    generation: int
+    node_id: str | None
+    cluster_id: int | None
+
+
+class TrajectoryLonEdge(BaseModel):
+    src_node: str
+    dst_node: str
+    edge_type: Literal["evo", "mig"]
+    weight: int
+    island_src: int
+    island_dst: int
+    migrant_lo: str | None = None
+    gen_timestamps: list[int]
+
+
+class LonMigrationObservation(BaseModel):
+    event_id: str
+    transfer_id: str
+    generation: int
+    source_island: int
+    target_island: int
+    pre_node: str | None
+    migrant_lo: str | None
+    post_node: str | None
+    response_window: int | None
+    migrant_ancestry_retained: bool | None
+    post_individual_id: str | None = None
+    migrant_recombination_observed: bool = False
+    reason: str | None = None
+
+
+class TrajectoryLon(LonReference):
+    nodes: list[TrajectoryLonNode]
+    mode: Literal["shadow_local_search", "native_local_search"]
+    checkpoints: list[LonCheckpoint]
+    evolution_edges: list[TrajectoryLonEdge]
+    realized_migration_edges: list[TrajectoryLonEdge]
+    migration_edges: list[tuple[str, str, int]]
+    migrations: list[LonMigrationObservation]
+    evolution_steps: int
+    checkpoint_self_loops: int | None = None
+    unresolved_checkpoint_pairs: int | None = None
+    receipt_only_basin_fitness: dict[str, float] | None = None
+    expected_islands: list[int]
+    nominal_response_window: int = 3
+    migration_interval: int | None = None
+    migration_size: int | None = None
+
+
+class LonReferenceMetrics(BaseModel):
+    node_count: int
+    funnel_count: int
+    global_funnel_incoming_strength: int
+    neutrality_ratio: float | None
+    identity_rule: str
+    neutral_compression: bool
+    coordinate_epsilon: float | None = None
+    neutral_nodes: int | None = None
+    precompression_node_count: int
+    best_sampled_sink_ids: list[str]
+    method_version: Literal["lon-reference-v1"] = "lon-reference-v1"
+
+
+class LonReferenceMembership(BaseModel):
+    is_sink: bool
+    is_global: bool | None
+    funnel_ids: list[str]
+
+
+class LonBasinAlignment(BaseModel):
+    in_ref_lon: bool
+    ref_node_id: str | None
+    funnel_ids: list[str]
+    is_global: bool | None
+
+
+class ActiveLonFunnels(BaseModel):
+    generation: int
+    count: int | None
+    mapped_islands: int
+    total_islands: int
+    common_funnel_id: str | None
+    suboptimal_synchronization: bool | None = None
+
+
+class LonMigrationOutcome(BaseModel):
+    outcome: Literal["absorbed", "retained_same_basin", "exploitation", "exploration", "disruptive_or_neutral", "unresolved"]
+    subtype: Literal["direct_takeover", "recombinant_discovery", "descendant_discovery"] | None = None
+
+
+class LonComparisonMetrics(BaseModel):
+    reference_coverage: float | None
+    funnel_coverage: float | None
+    suboptimal_dwell_ratio: float | None
+    bridge_ratio: float | None
+    synchronization_generation: int | None
+    active_funnels: list[ActiveLonFunnels]
+    migration_outcomes: dict[str, int]
+    comparable_dwell_steps: int
+    crossing_evolution_edges: int
+    crossing_migration_edges: int
+    unmapped_bridge_edges: int
+    suboptimal_dwell_checkpoints: int | None = None
+    mapped_basin_share: float | None = None
+    reference_comparable_edges: int | None = None
+    observed_basin_change_responses: int | None = None
+    ancestry_backed_basin_change_responses: int | None = None
+
+
+class LonComparison(BaseModel):
+    reference: LonReferenceMetrics
+    reference_membership: dict[str, LonReferenceMembership]
+    alignment: dict[str, LonBasinAlignment]
+    metrics: LonComparisonMetrics
+    migration_outcomes: dict[str, LonMigrationOutcome]
+    cluster_funnels: dict[int, list[str]]
+    window_sensitivity: dict[int, dict[str, int]]
+    reference_aliases: dict[str, str]
+    reference_neutral_evidence: list[tuple[str, str, int]] | None
+
+
+class LonExperiment(BaseModel):
+    seed: int | None
+    search_config_id: str | None
+    migration_config_id: str | None
+    landscape_id: str | None = None
+
+
+class IslandLonObservations(BaseModel):
+    leader_steps: int
+    projected_leader_steps: int
+    same_basin_leader_steps: int
+    replacements: int
+    projected_replacements: int
+    same_basin_replacements: int
+
+
+class EscapeLon(LonReference):
+    observed_basins: int
+    tested_sources: list[str]
+    trials_per_source: int
+    returned_to_source: int
+    non_improving: int
+
+
+class OperatorSampleDiscovery(BaseModel):
+    percent: int
+    offspring: int
+    projected_offspring: int
+    basins: int
+    improving_transitions: int
+
+
+class OperatorLonSampling(BaseModel):
+    recorded_offspring: int
+    ordinary_sample: int
+    arrivals_with_selected_child: int
+    eligible_offspring: int | None = None
+    discovery: list[OperatorSampleDiscovery] | None = None
+
+
+class OperatorLon(LonReference):
+    sampling: OperatorLonSampling | None = None
+    selected_generations: int
+    total_generations: int
+    selected_offspring: int
+    projected_links: int
+    same_basin_links: int
+    non_improving_links: int
+    improving_links: int
+    migration_edges: list[tuple[str, str, int]]
+
+
+class IslandLon(LonReference):
+    observations: IslandLonObservations | None = None
+    escape: EscapeLon | None = None
+    operator: OperatorLon | None = None
+    recorded_copies: int
+    projected_copies: int
+    same_basin_copies: int
+    migration_edges: list[tuple[str, str, int]]
+
+
+class LonAnalysis(BaseModel):
+    target: float | None
+    best_fitness: float | None
+    best_cluster: int | None
+    target_evaluations: int
+    target_copy_evaluations: int
+    target_clusters: list[int]
+    local_checked: int
+    local_audit_sampled: bool = False
+    local_evaluations: int
+    local_optima: int
+    local_clusters: list[int]
+    reference: LonReference | None
+    tsp_reference: TSPReferenceConfig | None = None
+    reference_optima_reached: int | None
+    island: IslandLon | None = None
+    trajectory: TrajectoryLon | None = None
+    comparison: LonComparison | None = None
+    experiment: LonExperiment | None = None
+    copies: list[LonCopy]
+    copy_count: int
+    instance: str | None
+
+
 class Result(BaseModel):
     run: RunInfo
     layout: LayoutInfo
@@ -429,6 +705,7 @@ class Result(BaseModel):
     # None for logs without generation summaries
     convergence: Convergence | None
     explainability: Explainability
+    lon: LonAnalysis | None = None
     malformed_rows: int
     warnings: list[str]
 

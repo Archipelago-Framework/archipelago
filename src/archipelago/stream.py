@@ -43,6 +43,7 @@ from .graph.state import (
     set_coords,
     to_graph,
 )
+from .lon_analysis import build_lon
 from .models import (
     ClusteringInfo,
     Counts,
@@ -235,6 +236,7 @@ class ClusterStream:
                 run_info,
                 attractor_context=explainability.AttractorContext(self._released, meta, self.config, self._attractor_deliveries),
             ),
+            lon=build_lon(meta, self._released, self._state, self._pairs, self.config.tsp_reference, self.config.reference_sampling),
             malformed_rows=len(self._malformed),
             warnings=self._warnings(),
         )
