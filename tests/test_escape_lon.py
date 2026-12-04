@@ -1,7 +1,47 @@
+from collections import Counter
+
 import numpy as np
 import pytest
 
+from archipelago.escape_lon import TRIALS_PER_SOURCE, build_escape_lon, escape_operator
 from archipelago.landscape import TourLandscape, canonical
+from archipelago.models import IslandLon, LonNode
+
+
+def test_escape_lon_requires_a_reproducible_improving_probe():
+    # Points 0–2 are local optima under the fixture rule; point 3 descends to 1.
+    values = [8.0, 3.0, 9.0, 11.0]
+    operator = escape_operator(
+        "Fixture perturbation",
+        lambda identifier, _: int(identifier),
+        lambda _source, rng: int(rng.integers(4)),
+        lambda point: 1 if point == 3 else point,
+        str,
+        values.__getitem__,
+    )
+    graph = IslandLon(
+        method="Recorded moves",
+        nodes=[
+            LonNode(id="0", fitness=8, x=0, y=0, strength=1, category="observed"),
+            LonNode(id="3", fitness=11, x=0, y=0, strength=0, category="observed"),
+        ],
+        edges=[("3", "0", 1)],
+        recorded_copies=0,
+        projected_copies=0,
+        same_basin_copies=0,
+        migration_edges=[],
+    )
+    escape = build_escape_lon(graph, operator, False, None)
+    assert escape == build_escape_lon(graph.model_copy(update={"nodes": list(reversed(graph.nodes))}), operator, False, None)
+    assert escape is not None and escape.tested_sources == ["0"]
+    origin, destinations = operator.sample("0", None, TRIALS_PER_SOURCE)
+    assert origin.fitness == 8
+    outcomes = Counter(basin.id for basin in destinations)
+    assert escape.edges == [("0", "1", outcomes["1"])]
+    assert escape.returned_to_source == outcomes["0"]
+    assert escape.non_improving == outcomes["2"]
+    assert next(node for node in escape.nodes if node.id == "1").category == "untested"
+    assert sum(outcomes.values()) == TRIALS_PER_SOURCE
 
 
 @pytest.mark.parametrize("n", [8, 14, 52])
