@@ -22,6 +22,7 @@ from .graph.state import (
     columns,
     to_graph,
 )
+from .lon_analysis import build_lon
 from .models import (
     ClusteringInfo,
     Counts,
@@ -220,6 +221,7 @@ def _cluster_run(
         explainability=explainability.finish(
             analyses, run_info, attractor_context=explainability.AttractorContext(run.evaluations, run.meta, config)
         ),
+        lon=build_lon(run.meta, run.evaluations, state, run.meta.migrations, config.tsp_reference, config.reference_sampling),
         malformed_rows=len(malformed),
         warnings=warnings,
     )
