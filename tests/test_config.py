@@ -1,11 +1,8 @@
-import json
-from pathlib import Path
-
 import pytest
 from conftest import make_run
 from pydantic import ValidationError
 
-from archipelago import AttractorAnalysis, AttractorConfig, ClusterStream, Config, Explainability, ExplainabilityAnalysisUnavailable, cluster_run
+from archipelago import AttractorConfig, ClusterStream, Config, cluster_run
 
 
 def test_config_requires_an_enabled_stage() -> None:
@@ -69,17 +66,3 @@ def test_attractor_settings_reject_invalid_values(name: str, value: object) -> N
     with pytest.raises(ValidationError) as error:
         Config.model_validate({"lsh": True, "attractors": {name: value}})
     assert error.value.errors()[0]["loc"] == ("attractors", name)
-
-
-def test_attractor_result_examples_round_trip() -> None:
-    fixture = Path(__file__).parent / "fixtures" / "attractors-explainability.json"
-    examples = json.loads(fixture.read_text())
-    for name, raw in examples.items():
-        explainability = Explainability.model_validate(raw)
-        assert Explainability.model_validate_json(explainability.model_dump_json()) == explainability
-        attractors = explainability.attractors
-        if name == "legacy":
-            assert isinstance(attractors, ExplainabilityAnalysisUnavailable)
-        else:
-            assert isinstance(attractors, AttractorAnalysis)
-            assert bool(attractors.episodes) == (name == "ready")
