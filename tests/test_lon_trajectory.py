@@ -7,6 +7,7 @@ from archipelago import ClusterStream, Config, cluster_run
 from archipelago.island_lon import Basin
 from archipelago.landscape import assemble_reference, ils_transitions
 from archipelago.lon_comparison import compare_lons, reference_topology
+from archipelago.lon_experiments import summarize
 from archipelago.models import LonCheckpoint, LonMigrationObservation, LonNode, LonReference
 from archipelago.rastrigin import ShiftedRastrigin
 from archipelago.records import Evaluation, MigrationCheckpoint, RunMeta
@@ -239,6 +240,38 @@ def test_current_runner_schema_builds_reference_trajectory_and_comparison(stream
     assert comparison.metrics.reference_coverage > 0
     assert comparison.window_sensitivity[5]["unresolved"] == 1
     assert result.lon.target_evaluations == 0
+
+
+def test_experiment_summary_keeps_arms_separate_and_excludes_duplicate_seeds():
+    config = Config(birch=True, birch_threshold=0.2)
+    runs = []
+    for arm, enabled in (("on", True), ("off", False)):
+        rows, events = rastrigin_run_logs(migration_enabled=enabled)
+        events[0]["run_id"] = arm
+        runs.append(cluster_run(rows, events, config))
+    study = summarize(runs)
+    signatures = {summary["design"]["topology"]: summary for summary in study["instance_summaries"]}
+    assert signatures["ring"]["migration_outcome_proportions"]["exploitation"] == 1
+    assert signatures[None]["migration_outcome_proportions"]["exploitation"] is None
+    assert signatures["ring"]["success_rate"] == 0
+    assert all(cohort["instances"] == 1 for cohort in study["correlations"])
+
+    repeated = runs[0].model_copy(update={"run": runs[0].run.model_copy(update={"run_id": "on-dup"})})
+    study = summarize([*runs, repeated])
+    assert set(study["excluded_runs"]) == {"on", "on-dup"}
+    assert study["duplicate_seed_groups_excluded"] == 1
+    assert len(study["instance_summaries"]) == 1
+
+
+def test_experiment_summary_does_not_pool_legacy_and_split_absorption():
+    rows, events = rastrigin_run_logs()
+    current = cluster_run(rows, events, Config(birch=True))
+    legacy = current.model_copy(deep=True)
+    legacy.run.run_id = "legacy-outcomes"
+    del legacy.lon.comparison.metrics.migration_outcomes["retained_same_basin"]
+    study = summarize([legacy, current])
+    assert study["excluded_runs"] == {}
+    assert {summary["design"]["migration_outcome_version"] for summary in study["instance_summaries"]} == {1, 2}
 
 
 def test_checkpoint_paths_preserve_worsening_moves_and_migration_boundaries():
