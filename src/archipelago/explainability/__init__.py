@@ -15,15 +15,15 @@ from .shapley import attribute_improvement
 
 @dataclass
 class Analyses:
-    shapley: list[LineageRow] = field(default_factory=list)
+    rows: list[LineageRow] = field(default_factory=list)
 
 
 def add(analyses: Analyses, rows: Sequence[Mapping[str, Any]]) -> None:
-    analyses.shapley.extend(lineage_row(row) for row in rows)
+    analyses.rows.extend(lineage_row(row) for row in rows)
 
 
 def shapley_result(analyses: Analyses, run: RunInfo) -> ShapleyAttribution | ExplainabilityAnalysisUnavailable:
-    return _result("Shapley analysis", lambda: attribute_improvement(analyses.shapley, run))
+    return _result("Shapley analysis", lambda: attribute_improvement(analyses.rows, run))
 
 
 def finish(analyses: Analyses, run: RunInfo, evaluations: Sequence[Evaluation], meta: RunMeta, config: Config) -> Explainability:

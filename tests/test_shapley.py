@@ -57,7 +57,7 @@ def test_parent_ids_produce_complementary_credit_without_genomes() -> None:
     assert isinstance(result, ShapleyAttribution)
     assert values(result.islands) == [45, 45]
     assert [player.player for player in result.routes.players] == [(0, 1)]
-    assert "genome" not in repr(analyses.shapley)
+    assert "genome" not in repr(analyses.rows)
     assert "genome" not in result.model_dump_json()
 
 
