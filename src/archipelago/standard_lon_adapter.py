@@ -14,7 +14,7 @@ from .island_lon import Basin
 from .models import LonReference
 from .records import Evaluation
 from .standard_lons import CoordinateMesh, KnapsackSearch, sample_ils
-from .symbolic_lon import SymbolicSearch
+from .symbolic_lon import SymbolicSearch, restore_constants
 
 _SCHEDULES = {"v1": {"standard": (32, 32), "ackley": (48, 32), "symbolic": (32, 18)}}
 
@@ -92,6 +92,7 @@ def standard_callbacks(meta, settings: ReferenceSamplingConfig = DEFAULT_REFEREN
                 point = decode(row.genome_repr, row.genome_repr_mode, row.genome_encoding)
                 if len(point) > 8000:
                     return None
+                point = restore_constants(point, row.gp_exact_constants)
                 raw = search.score(point)
                 exact_coordinate = True
             elif isinstance(search, KnapsackSearch):
@@ -133,7 +134,11 @@ def standard_callbacks(meta, settings: ReferenceSamplingConfig = DEFAULT_REFEREN
         if found is None:
             return None
         point, exact_coordinate = found
-        return search.identify(point) if exact_coordinate and search.climb(point) == point else ""
+        if not exact_coordinate or search.climb(point) != point:
+            return ""
+        if isinstance(search, SymbolicSearch):
+            return search.identify(point) if isinstance(point, str) else None
+        return search.identify(point) if isinstance(point, tuple) else None
 
     if isinstance(search, SymbolicSearch):
         escape = escape_operator(

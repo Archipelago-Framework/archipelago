@@ -29,6 +29,7 @@ class Evaluation(NamedTuple):
     genome_repr: str | list[Any] | dict[str, Any]
     genome_repr_mode: str
     operator: str | None = None
+    gp_exact_constants: object = None
 
 
 @dataclass(frozen=True)
@@ -164,6 +165,7 @@ def parse_row(row: Mapping[str, Any], index: int) -> Evaluation:
         genome_repr=_field(row, index, "genome_repr", _genome_repr),
         genome_repr_mode=_field(row, index, "genome_repr_mode", _str),
         operator=row["operator"] if isinstance(row.get("operator"), str) else None,
+        gp_exact_constants=row.get("gp_exact_constants"),
     )
 
 

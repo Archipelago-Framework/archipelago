@@ -100,6 +100,9 @@ def build_lon(
             meta = candidate
         else:
             adapter = None
+            # A generic error floor is not a known optimum for real regression data.
+            if recovered["target"] is None:
+                meta = replace(meta, known_optimum=None)
     else:
         adapter = adapter_for(meta, tsp_reference, reference_sampling)
     target = meta.known_optimum
@@ -125,7 +128,7 @@ def build_lon(
         if adapter and row.individual_id not in projected:
             key = row.genome_encoding, row.genome_repr_mode, row.genome_hash, row.fitness
             previous = projection_cache.get(key)
-            if previous is not None and previous[0].genome_repr == row.genome_repr:
+            if previous is not None and previous[0].genome_repr == row.genome_repr and previous[0].gp_exact_constants == row.gp_exact_constants:
                 basin = previous[1]
             else:
                 basin = adapter.project(row)

@@ -1,14 +1,82 @@
+import json
+
 import pytest
 
 from archipelago import ClusterStream, Config, cluster_run
 from archipelago.config import DEFAULT_TSP_REFERENCE, ReferenceSamplingConfig, TSPReferenceConfig
 from archipelago.landscape import landscape_for
 from archipelago.reference_instances import reference_instance
+from archipelago.standard_lon_adapter import search_for
+from archipelago.symbolic_lon import restore_constants
 
 COST = [[min(abs(a - b), 6 - abs(a - b)) for b in range(6)] for a in range(6)]
 BEST = [0, 1, 2, 3, 4, 5]
 ROUGH = [0, 3, 1, 5, 2, 4]
 MID = [0, 2, 1, 3, 4, 5]
+
+
+@pytest.mark.parametrize("stream", [False, True])
+def test_gp_lon_verifies_exact_constants_without_changing_the_search_network(stream):
+    params = {"instance_seed": 1, "metric": "rmse"}
+    algorithm = {"function_set": "koza", "max_depth": 17}
+    instance = reference_instance("nguyen7", params, algorithm, None)
+    assert instance is not None
+    search = search_for(json.dumps(instance["snapshot"]))
+    assert search is not None
+    value = 0.3333333333333333
+    evaluation = {
+        "individual_id": "leader",
+        "island_id": 0,
+        "seq": 0,
+        "eval_index": 0,
+        "generation": 0,
+        "t_wall": 0,
+        "fitness": search.score(f"add(x,{value!r})"),
+        "parent_ids": [],
+        "genome_encoding": "expression_tree",
+        "genome_repr_mode": "compact",
+        "genome_repr": "add(x,0.333333)",
+        "genome_hash": "leader",
+    }
+    events = [
+        {
+            "type": "run_start",
+            "run_id": "gp-precision",
+            "algorithm": "gp",
+            "benchmark": "nguyen7",
+            "config": {"benchmark_params": params, "algorithm_params": algorithm},
+        },
+        {"type": "generation_end", "island_id": 0, "generation": 0, "best_individual_id": "leader", "best_fitness": evaluation["fitness"]},
+    ]
+    config = Config(birch=True, reference_sampling=ReferenceSamplingConfig(starts=2, trials_per_start=2))
+
+    def analyze(evaluation):
+        if not stream:
+            return cluster_run([evaluation], events, config)
+        worker = ClusterStream(config)
+        worker.cluster([evaluation], events)
+        return worker.finish()
+
+    legacy = analyze(evaluation)
+    exact = analyze({**evaluation, "gp_exact_constants": [[0, value]]})
+    assert legacy.graph.model_dump_json() == exact.graph.model_dump_json()
+    assert legacy.lon is not None and legacy.lon.reference is None and legacy.lon.trajectory is None
+    assert exact.lon is not None and exact.lon.reference is not None
+    assert exact.lon.trajectory is not None and exact.lon.trajectory.checkpoints[0].node_id is not None
+
+
+def test_restore_gp_constants_matches_numeric_leaves_in_prefix_order():
+    point = "add(div(x1,0.333333),add(1.5,-1.23457e-11))"
+    value = -1.234567890123e-11
+    assert restore_constants(point, [[0, 1 / 3], [2, value]]) == f"add(div(x1,{1 / 3!r}),add(1.5,{value!r}))"
+    assert restore_constants("0.333333", [[0, 1 / 3]]) == repr(1 / 3)
+    assert restore_constants(point, None) == point
+
+
+@pytest.mark.parametrize("corrections", [{}, [0], [[True, 1 / 3]], [[1, 1 / 3]], [[0, float("nan")]], [[0, 2]], [[0, 1 / 3], [0, 1 / 3]]])
+def test_restore_gp_constants_rejects_malformed_corrections(corrections):
+    with pytest.raises((TypeError, ValueError), match="GP constant"):
+        restore_constants("add(x,0.333333)", corrections)
 
 
 @pytest.mark.parametrize("stream", [False, True])

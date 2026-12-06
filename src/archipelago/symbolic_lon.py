@@ -1,12 +1,44 @@
 """Root-edit local search over the runner's logged symbolic regression grammar."""
 
 import ast
+import re
 from functools import lru_cache
 from math import isfinite
 
 import numpy as np
 
 from .standard_lons import steepest
+
+_CONSTANT = re.compile(r"(?:(?<=\()|(?<=,)|^)-?\d+(?:\.\d+)?(?:e[+-]\d+)?(?=[,)]|$)")
+
+
+def restore_constants(point: str, corrections: object) -> str:
+    """Restore the evaluated constants without changing the STN's prefix tree."""
+    if corrections is None:
+        return point
+    if not isinstance(corrections, list):
+        raise TypeError("Invalid GP constant corrections")
+    constants = list(_CONSTANT.finditer(point))
+    if len(corrections) > len(constants):
+        raise ValueError("Too many GP constant corrections")
+    parts: list[str] = []
+    end = 0
+    previous_index = -1
+    for correction in corrections:
+        if not isinstance(correction, list) or len(correction) != 2:
+            raise ValueError("Invalid GP constant correction")
+        index, value = correction
+        if type(index) is not int or not previous_index < index < len(constants) or type(value) not in (int, float) or not isfinite(value):
+            raise ValueError("Invalid GP constant index or value")
+        constant = constants[index]
+        if format(value, ".6g") != constant.group():
+            raise ValueError("GP constant correction does not match the logged tree")
+        parts.extend((point[end : constant.start()], repr(float(value))))
+        end = constant.end()
+        previous_index = index
+    parts.append(point[end:])
+    return "".join(parts)
+
 
 # The runner logs both the allowed grammar and its training matrix. These
 # protected operations implement the runner's GP scoring contract (gp_tree.py).
