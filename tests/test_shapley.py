@@ -6,12 +6,13 @@ from typing import Any
 
 import pytest
 
-from archipelago import Explainability, ExplainabilityAnalysisUnavailable, RunInfo, ShapleyAttribution, ShapleyGame
+from archipelago import Config, Explainability, ExplainabilityAnalysisUnavailable, RunInfo, ShapleyAttribution, ShapleyGame
 from archipelago import explainability as explainability_mod
-from archipelago.explainability import Analyses, add, shapley_result
+from archipelago.explainability import Analyses, add, finish
 from archipelago.explainability import shapley as shapley_mod
-from archipelago.explainability.lineage import lineage_row
+from archipelago.explainability.rows import lineage_row
 from archipelago.explainability.shapley import attribute_improvement, shapley_values
+from archipelago.records import RunMeta
 
 type Row = dict[str, Any]
 
@@ -24,10 +25,15 @@ def run_info(maximising: bool = False) -> RunInfo:
     return RunInfo(run_id="run-test", algorithm="ga", benchmark="sphere", migration_topology="ring", islands=[], maximising=maximising)
 
 
+def shapley(analyses: Analyses, maximising: bool = False) -> ShapleyAttribution | ExplainabilityAnalysisUnavailable:
+    meta = RunMeta(run_id="run-test", algorithm="ga", benchmark="sphere", migration_topology="ring", maximising=maximising, genome_encoding=None)
+    return finish(analyses, run_info(maximising), [], meta, Config(birch=True), []).shapley
+
+
 def analyse(rows: list[Row], maximising: bool = False) -> ShapleyAttribution | ExplainabilityAnalysisUnavailable:
     analyses = Analyses()
     add(analyses, rows)
-    return shapley_result(analyses, run_info(maximising))
+    return shapley(analyses, maximising)
 
 
 def unavailable(rows: list[Row], maximising: bool = False) -> str:
@@ -53,7 +59,7 @@ def test_parent_ids_produce_complementary_credit_without_genomes() -> None:
     ]
     analyses = Analyses()
     add(analyses, rows)
-    result = shapley_result(analyses, run_info())
+    result = shapley(analyses)
     assert isinstance(result, ShapleyAttribution)
     assert values(result.islands) == [45, 45]
     assert [player.player for player in result.routes.players] == [(0, 1)]
@@ -78,7 +84,7 @@ def test_chunking_and_original_input_mutation_do_not_change_lineage() -> None:
     add(analyses, [initial])
     add(analyses, [child])
     child["parent_ids"].append("not-recorded")
-    result = shapley_result(analyses, run_info())
+    result = shapley(analyses)
     assert isinstance(result, ShapleyAttribution)
     assert result.islands.full_value == 75
 

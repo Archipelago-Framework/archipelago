@@ -3,7 +3,7 @@ from collections.abc import Callable, Sequence
 from math import comb, sqrt
 
 from ..models import LineageCoverage, Player, RunInfo, ShapleyAttribution, ShapleyCoalition, ShapleyGame, ShapleyPlayer, ShapleyStep
-from .lineage import LineageRow, ancestry_masks, build_graph
+from .rows import LineageRow, ancestry_masks, build_graph
 
 MAX_ROWS = 300_000  # bounds analysis time
 MAX_SAMPLING_WORK = 50_000_000  # candidate checks per sampled game, a few seconds at most
