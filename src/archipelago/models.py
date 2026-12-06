@@ -322,9 +322,46 @@ class AttractorAnalysis(BaseModel):
     elapsed_seconds: float
 
 
+class LineageShare(BaseModel):
+    island_id: int
+    share: float
+
+
+# Ancestry share that sat on `source` at column `step` and on `destination` at column step + 1, split by founder island.
+class LineageFlow(BaseModel):
+    step: int
+    source: int
+    destination: int
+    founder: int
+    share: float
+
+
+class BestLineage(BaseModel):
+    status: Literal["ready"] = "ready"
+    island_id: int
+    # Evaluations in the best's ancestry, the best included.
+    ancestry_size: int
+    # Sorted by share, largest first; the shares sum to one.
+    founders: list[LineageShare]
+    # The generations the flows are sampled at, from 0 to the best's generation.
+    columns: list[int]
+    flows: list[LineageFlow]
+    # Migrants in the best's ancestry.
+    migration_count: int
+
+
+type IslandLineage = Annotated[BestLineage | ExplainabilityAnalysisUnavailable, Field(discriminator="status")]
+
+
+class LineageAttribution(BaseModel):
+    status: Literal["ready"] = "ready"
+    islands: dict[int, IslandLineage]
+
+
 class Explainability(BaseModel):
     shapley: Annotated[ShapleyAttribution | ExplainabilityAnalysisUnavailable, Field(discriminator="status")]
     attractors: Annotated[AttractorAnalysis | ExplainabilityAnalysisUnavailable, Field(discriminator="status")]
+    lineage: Annotated[LineageAttribution | ExplainabilityAnalysisUnavailable, Field(discriminator="status")]
 
 
 # Migrants that went from one island to another, counted from the migration events.

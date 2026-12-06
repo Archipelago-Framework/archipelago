@@ -63,7 +63,11 @@ def test_parent_ids_produce_complementary_credit_without_genomes() -> None:
 
 def test_ready_and_unavailable_results_round_trip_through_json() -> None:
     for result in (analyse([row("a", 0, 10, operator="init"), row("b", 0, 5, ["a"])]), analyse([])):
-        explainability = Explainability(shapley=result, attractors=ExplainabilityAnalysisUnavailable(detail="not part of this test"))
+        explainability = Explainability(
+            shapley=result,
+            attractors=ExplainabilityAnalysisUnavailable(detail="not part of this test"),
+            lineage=ExplainabilityAnalysisUnavailable(detail="not part of this test"),
+        )
         assert Explainability.model_validate_json(explainability.model_dump_json()) == explainability
 
 
