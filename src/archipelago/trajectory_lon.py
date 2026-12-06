@@ -60,6 +60,7 @@ def _response(
     checkpoint = checkpoints.get((island, generation + window)) if window is not None else None
     following = checkpoint.node_id if checkpoint is not None else None
     ancestry: bool | None = None
+    recombined = False
     reason: str | None = None
     if window is None:
         reason = "response_window_unavailable"
@@ -76,10 +77,21 @@ def _response(
             reason = "basin_evidence_unavailable"
         else:
             ancestors = meta.leader_migrant_ancestors.get((island, generation + window))
-            if ancestors is None:
-                reason = "lineage_unavailable"
-            else:
+            arrival = rows.get(arrival_id)
+            if ancestors is not None:
                 ancestry = arrival_id in ancestors
+                if ancestry and arrival is not None and meta.algorithm in {"ga", "gp"}:
+                    _, recombined = _logged_lineage(arrival, later, rows)
+            elif meta.copy_migrants is True and arrival is not None:
+                if later.individual_id == arrival_id:
+                    ancestry = True
+                elif later.eval_index < arrival.eval_index:
+                    ancestry = False
+                elif meta.algorithm in {"ga", "de", "gp"}:
+                    # ES can log unused selected parents. PSO logs its current peer instead of the historical best it used.
+                    ancestry, recombined = _logged_lineage(arrival, later, rows)
+            if ancestry is None:
+                reason = "lineage_unavailable"
     return LonMigrationObservation(
         event_id=arrival_id,
         transfer_id=receipt.transfer_id,
@@ -92,18 +104,15 @@ def _response(
         response_window=window,
         migrant_ancestry_retained=ancestry,
         post_individual_id=later.individual_id if later and reason is None else None,
-        migrant_recombination_observed=(
-            ancestry is True and later is not None and meta.algorithm in {"ga", "gp"} and _mixed_crossover(arrival_id, later, rows)
-        ),
+        migrant_recombination_observed=ancestry is True and meta.algorithm in {"ga", "gp"} and recombined,
         reason=reason,
     )
 
 
-def _mixed_crossover(arrival_id: str, leader: Evaluation, rows: dict[str, Evaluation]) -> bool:
-    """Check an actual crossover on the path from this arrival to the response leader."""
-    arrival = rows.get(arrival_id)
-    if arrival is None or arrival.island_id != leader.island_id:
-        return False
+def _logged_lineage(arrival: Evaluation, leader: Evaluation, rows: dict[str, Evaluation]) -> tuple[bool | None, bool]:
+    """Trace recorded same-island parents and check for crossover with an unrelated parent."""
+    if arrival.island_id != leader.island_id:
+        return None, False
     # A parent evaluated before receipt cannot carry this receiver-side token.
     relevant: dict[str, Evaluation] = {}
     pending = [leader]
@@ -117,7 +126,7 @@ def _mixed_crossover(arrival_id: str, leader: Evaluation, rows: dict[str, Evalua
             if parent and parent.island_id == row.island_id and parent.eval_index < row.eval_index:
                 pending.append(parent)
 
-    lineage: dict[str, bool | None] = {arrival_id: True}
+    lineage: dict[str, bool | None] = {arrival.individual_id: True}
     crossed: set[str] = set()
     for row in sorted(relevant.values(), key=lambda item: item.eval_index):
         origins: list[bool | None] = []
@@ -129,11 +138,16 @@ def _mixed_crossover(arrival_id: str, leader: Evaluation, rows: dict[str, Evalua
                 continue
             origins.append(False if parent.eval_index < arrival.eval_index else lineage.get(identifier))
             inherited |= identifier in crossed
-        lineage[row.individual_id] = True if True in origins else None if None in origins else False
+        if True in origins:
+            lineage[row.individual_id] = True
+        elif None in origins or (not origins and row.operator != "init"):
+            lineage[row.individual_id] = None
+        else:
+            lineage[row.individual_id] = False
         mixed = row.operator in {"crossover", "crossover_mutation"} and True in origins and False in origins
         if mixed or inherited:
             crossed.add(row.individual_id)
-    return leader.individual_id in crossed
+    return lineage.get(leader.individual_id), leader.individual_id in crossed
 
 
 def _edges(observations: dict[tuple[int, int, str, str, str | None], list[int]], edge_type: Literal["evo", "mig"]) -> list[TrajectoryLonEdge]:

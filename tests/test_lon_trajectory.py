@@ -128,6 +128,46 @@ def test_lineage_outcomes_are_censored_and_same_basin_dwell_is_separate():
     assert certified is not None and certified.mode == "native_local_search"
 
 
+@pytest.mark.parametrize(
+    ("algorithm", "copy_migrants", "parents", "expected"),
+    [
+        ("de", True, ("arrival", "before"), True),
+        ("ga", True, ("arrival", "before"), True),
+        ("de", True, ("before",), False),
+        ("de", True, ("missing",), None),
+        ("de", False, ("arrival", "before"), None),
+        ("es", True, ("arrival", "before"), None),
+        ("pso", True, ("arrival", "before"), None),
+    ],
+)
+def test_receipt_checkpoint_can_use_logged_parents(algorithm, copy_migrants, parents, expected):
+    before = evaluation("before", 0, 4)
+    migrant = evaluation("arrival", 1, 2)
+    child = evaluation("child", 2, 0, parents=parents, operator="crossover")
+    rows = {row.individual_id: row for row in (before, migrant, child)}
+    meta = RunMeta(
+        "fixture",
+        algorithm,
+        "test",
+        "ring",
+        False,
+        None,
+        generation_leaders={(0, 0): ("before", 4), (0, 4): ("child", 0)},
+        migration_interval=6,
+        copy_migrants=copy_migrants,
+        migration_checkpoints={"arrival": MigrationCheckpoint("delivery", 1, 1, 0, "before")},
+    )
+    trajectory, _ = build_trajectory(
+        meta, rows, [], lambda row: Basin(str(row.fitness), row.fitness, vector=(row.fitness,)), lambda row: "", lambda identifier: None, 0
+    )
+    assert trajectory is not None
+    response = trajectory.migrations[0]
+    assert response.migrant_ancestry_retained is expected
+    assert response.reason == ("lineage_unavailable" if expected is None else None)
+    assert bool(trajectory.migration_edges) is (expected is True)
+    assert response.migrant_recombination_observed is (algorithm == "ga" and expected is True)
+
+
 def rastrigin_run_logs(*, migration_enabled=True):
     shift, lower, upper = (0.0,), (-4.0,), (4.0,)
     model = ShiftedRastrigin(shift, lower, upper)

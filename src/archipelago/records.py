@@ -91,6 +91,7 @@ class RunMeta:
     emigration_changes: frozenset[tuple[int, int]] = frozenset()
     migration_interval: int | None = None
     migration_size: int | None = None
+    copy_migrants: bool | None = None
     native_local_search: bool = False
     configured_islands: int | None = None
     experiment_seed: int | None = None
@@ -343,6 +344,7 @@ def run_meta(log: EventLog) -> RunMeta:
         emigration_changes=frozenset(log.emigration_changes),
         migration_interval=migration.get("interval") if type(migration.get("interval")) is int else None,
         migration_size=migration.get("num_migrants") if type(migration.get("num_migrants")) is int else None,
+        copy_migrants=migration.get("copy_migrants") if type(migration.get("copy_migrants")) is bool else None,
         native_local_search=start.get("lon_node_mode") == "native_local_search",
         configured_islands=start.get("num_islands") if type(start.get("num_islands")) is int and 0 < start["num_islands"] <= 1024 else None,
         experiment_seed=seed if type(seed) is int else None,
