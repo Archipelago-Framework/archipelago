@@ -336,6 +336,18 @@ class LineageFlow(BaseModel):
     share: float
 
 
+# One individual on the best's dominant lineage, with the share of the best that passed through it.
+# others is what its other parents passed on of the best, by their island.
+class LineageStep(BaseModel):
+    individual_id: str
+    island_id: int
+    generation: int
+    fitness: float
+    operator: str | None
+    share: float
+    others: list[LineageShare]
+
+
 class BestLineage(BaseModel):
     status: Literal["ready"] = "ready"
     island_id: int
@@ -352,6 +364,8 @@ class BestLineage(BaseModel):
     cohort_foreign_shares: list[float]
     # Their exact average, taken before the shares are thinned; None when the best had no generation-mates.
     cohort_mean: float | None
+    # From a founder to the best, each step the parent that carries the most of the one after it.
+    dominant_lineage: list[LineageStep]
 
 
 type IslandLineage = Annotated[BestLineage | ExplainabilityAnalysisUnavailable, Field(discriminator="status")]

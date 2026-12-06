@@ -12,6 +12,7 @@ from ..models import (
     LineageAttribution,
     LineageFlow,
     LineageShare,
+    LineageStep,
 )
 from .lineage import LineageRow, Node, build_graph
 
@@ -139,6 +140,7 @@ def trace_best(
     states: dict[str, dict[tuple[int, int], float]] = {best.individual_id: {(best.island_id, last): 1.0}}
     flows: dict[tuple[int, int, int, int], float] = defaultdict(float)
     migration_count = 0
+    carried: dict[str, float] = {}
 
     # Fills the columns from `low` up to the state's column with `island`, splitting the share by founder island.
     def settle(target: dict[tuple[int, int], float], island: int, low: int, mix: Mix, state: tuple[int, int], share: float) -> None:
@@ -156,6 +158,7 @@ def trace_best(
         row = rows[node_id]
         assert row.generation is not None
         held = states.pop(node_id)
+        carried[node_id] = fsum(held.values())
         migration_count += row.operator == "migration_arrival"
         if not links[node_id]:
             for state, share in held.items():
@@ -173,6 +176,11 @@ def trace_best(
     cohort_mean = fsum(shares) / len(shares) if shares else None
     if len(shares) > MAX_COHORT:
         shares = [shares[round(i * (len(shares) - 1) / (MAX_COHORT - 1))] for i in range(MAX_COHORT)]
+    # The dominant lineage steps to the parent that carries the most of the best.
+    lineage = [best.individual_id]
+    while links[lineage[-1]]:
+        lineage.append(max((parent for parent, _ in links[lineage[-1]]), key=lambda parent: (carried[parent], parent)))
+    lineage.reverse()
     return BestLineage(
         island_id=best.island_id,
         ancestry_size=len(ancestry),
@@ -186,4 +194,25 @@ def trace_best(
         migration_count=migration_count,
         cohort_foreign_shares=shares,
         cohort_mean=cohort_mean,
+        dominant_lineage=[
+            LineageStep(
+                individual_id=node_id,
+                island_id=rows[node_id].island_id,
+                generation=rows[node_id].generation or 0,
+                fitness=rows[node_id].fitness,
+                operator=rows[node_id].operator,
+                share=carried[node_id],
+                others=other_parents(node_id, lineage[i - 1] if i else None, links, rows, carried[node_id]),
+            )
+            for i, node_id in enumerate(lineage)
+        ],
     )
+
+
+# What the parents of `node_id` other than its parent on the dominant lineage passed on of the best, by their island.
+def other_parents(node_id: str, chosen: str | None, links: Mapping[str, Links], rows: Mapping[str, LineageRow], share: float) -> list[LineageShare]:
+    by_island: dict[int, float] = defaultdict(float)
+    for parent, weight in links[node_id]:
+        if parent != chosen:
+            by_island[rows[parent].island_id] += share * weight
+    return [LineageShare(island_id=island, share=part) for island, part in sorted(by_island.items(), key=lambda item: (-item[1], item[0]))]

@@ -76,11 +76,18 @@ def test_traces_each_islands_best_through_its_migrations() -> None:
     assert flows[5] == {(1, 0, 0): 0.25, (1, 0, 1): 0.75}
     assert back.migration_count == 2
     assert back.cohort_foreign_shares == [0.0] and back.cohort_mean == 0.0
+    # The trial takes 1 - cr = 0.75 from its target on the dominant lineage and the rest from the migrant donor on island 1.
+    steps = [
+        (step.individual_id, step.island_id, step.share, [(other.island_id, other.share) for other in step.others]) for step in back.dominant_lineage
+    ]
+    assert steps == [("b", 1, 0.75, []), ("t", 1, 1.0, [(1, 0.25)]), ("back", 0, 1.0, [])]
 
     trial = lineage_of(result, 1)
     assert [(share.island_id, share.share) for share in trial.founders] == [(1, 0.75), (0, 0.25)]
+    assert [step.individual_id for step in trial.dominant_lineage] == ["b", "t"]
     alone = lineage_of(result, 2)
     assert alone.migration_count == 0 and alone.columns == [0] and alone.cohort_mean is None
+    assert [step.individual_id for step in alone.dominant_lineage] == ["c"]
 
 
 def test_stream_matches_batch() -> None:
