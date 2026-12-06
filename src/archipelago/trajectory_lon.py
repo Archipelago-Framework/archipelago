@@ -75,6 +75,9 @@ def _response(
             reason = "response_checkpoint_unavailable"
         elif initial is None or delivered is None or following is None:
             reason = "basin_evidence_unavailable"
+        elif meta.copy_migrants is False:
+            # Receipts cannot rule out population removals when islands move emigrants.
+            reason = "lineage_unavailable"
         else:
             ancestors = meta.leader_migrant_ancestors.get((island, generation + window))
             arrival = rows.get(arrival_id)
@@ -171,7 +174,6 @@ def build_trajectory(
     rows: dict[str, Evaluation],
     pairs: Iterable[tuple[str, str]],
     project: Callable[[Evaluation], Basin | None],
-    exact: Callable[[Evaluation], str | None],
     cluster: Callable[[str], int | None],
     target: float | None,
 ) -> tuple[TrajectoryLon | None, dict[int, list[LonMigrationObservation]]]:
@@ -185,10 +187,7 @@ def build_trajectory(
         if row is None:
             return None
         if row.individual_id not in verified:
-            basin = project(row)
-            if basin is not None and meta.native_local_search and exact(row) != basin.id:
-                basin = None
-            verified[row.individual_id] = basin
+            verified[row.individual_id] = project(row)
         basin = verified[row.individual_id]
         if basin is None or (basin.vector is None and basin.expression is None):
             return None
@@ -200,7 +199,7 @@ def build_trajectory(
     for receipt in receipts.values():
         receipt_batches[receipt.target_island, receipt.generation].add(receipt.transfer_id)
     change_points: dict[int, set[int]] = defaultdict(set)
-    for island, generation in receipt_batches.keys() | meta.emigration_changes:
+    for island, generation in receipt_batches:
         change_points[island].add(generation)
     interventions = {island: sorted(generations) for island, generations in change_points.items()}
 
@@ -239,7 +238,6 @@ def build_trajectory(
         basins,
         windows[NOMINAL_WINDOW],
         target,
-        mode="native_local_search" if meta.native_local_search else "shadow_local_search",
         expected_islands=sorted(set(range(meta.configured_islands or 0)) | set(meta.started_islands) | {island for island, _ in checkpoints}),
         migration_interval=meta.migration_interval,
         migration_size=meta.migration_size,
@@ -252,7 +250,6 @@ def assemble_trajectory(
     observations: list[LonMigrationObservation],
     target: float | None,
     *,
-    mode: Literal["native_local_search", "shadow_local_search"],
     expected_islands: list[int],
     migration_interval: int | None,
     migration_size: int | None,
@@ -305,7 +302,7 @@ def assemble_trajectory(
         return None
     evolution_counts = aggregate(evolution)
     migration_counts = aggregate(migration)
-    method = "Logged native local-search leaders" if mode == "native_local_search" else "Island generation leaders projected by shadow local search"
+    method = "Island generation leaders projected by shadow local search"
     graph = assemble_reference(
         {key: entry.basin.fitness for key, entry in visited.items()}, evolution_counts + migration_counts, str, method, target, observed=True
     )
@@ -328,7 +325,7 @@ def assemble_trajectory(
         method=method,
         nodes=nodes,
         edges=[(a, b, weight) for (a, b), weight in sorted(evolution_counts.items())],
-        mode=mode,
+        mode="shadow_local_search",
         checkpoints=list(checkpoints.values()),
         evolution_edges=_edges(evolution, "evo"),
         realized_migration_edges=_edges(migration, "mig"),

@@ -11,13 +11,15 @@ from .encoding.features import DECODE_ERRORS
 from .encoding.genome import REAL_VECTOR, REAL_VECTOR_SIGMA, REAL_VECTOR_VELOCITY, decode, position
 from .escape_lon import build_escape_lon
 from .graph.state import GraphState
-from .island_lon import EXHAUSTIVE_OPERATOR_BUDGET, Basin, build_island_lon, uses_operator_sample
+from .island_lon import Basin, build_island_lon
 from .lon_adapter import adapter_for
 from .lon_comparison import compare_lons, reference_topology
 from .models import LonAnalysis, LonCopy, LonExperiment, LonPoint
 from .records import Evaluation, RunMeta, _config_id, pre_receipt_leader
 from .reference_instances import reference_instance
 from .trajectory_lon import build_trajectory
+
+_EXHAUSTIVE_LOCAL_AUDIT_LIMIT = 2000
 
 
 def _target_hit(meta: RunMeta, row: Evaluation, target: float | None) -> bool:
@@ -103,8 +105,8 @@ def build_lon(
     target = meta.known_optimum
     if target is None or type(target) not in (int, float) or not isfinite(target):
         target = None
-    audit_all_locals = bool(adapter and adapter.audit_all and not uses_operator_sample(meta))
-    if recovered is not None and not meta.selected_offspring and len(rows) > EXHAUSTIVE_OPERATOR_BUDGET:
+    audit_all_locals = bool(adapter and adapter.audit_all)
+    if recovered is not None and len(rows) > _EXHAUSTIVE_LOCAL_AUDIT_LIMIT:
         audit_all_locals = False
     by_id = {row.individual_id: row for row in rows}
 
@@ -221,7 +223,7 @@ def build_lon(
     best = min(rows, key=lambda row: sign * row.fitness, default=None)
     reference = island = trajectory = comparison = topology = None
     if adapter is not None:
-        trajectory, windows = build_trajectory(meta, by_id, arrivals, project_row, adapter.exact, cluster, target)
+        trajectory, windows = build_trajectory(meta, by_id, arrivals, project_row, cluster, target)
         if trajectory is None or (recovered is None and not meta.leader_migrant_ancestors):
             island = build_island_lon(rows, arrivals, project_row, target, meta)
             if island is not None:

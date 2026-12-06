@@ -84,15 +84,12 @@ class RunMeta:
     instance: str | None = None
     migration_ids: dict[str, str] = field(default_factory=dict)
     generation_leaders: dict[tuple[int, int], tuple[str, float]] = field(default_factory=dict)
-    selected_offspring: dict[tuple[int, int], tuple[str, ...]] = field(default_factory=dict)
     migration_replacements: dict[str, str] = field(default_factory=dict)
     migration_checkpoints: dict[str, MigrationCheckpoint] = field(default_factory=dict)
     leader_migrant_ancestors: dict[tuple[int, int], frozenset[str]] = field(default_factory=dict)
-    emigration_changes: frozenset[tuple[int, int]] = frozenset()
     migration_interval: int | None = None
     migration_size: int | None = None
     copy_migrants: bool | None = None
-    native_local_search: bool = False
     configured_islands: int | None = None
     experiment_seed: int | None = None
     search_config_id: str | None = None
@@ -198,11 +195,9 @@ class EventLog:
     migrations: list[tuple[str, str]] = field(default_factory=list)
     migration_ids: dict[str, str] = field(default_factory=dict)
     generation_leaders: dict[tuple[int, int], tuple[str, float]] = field(default_factory=dict)
-    selected_offspring: dict[tuple[int, int], tuple[str, ...]] = field(default_factory=dict)
     migration_replacements: dict[str, str] = field(default_factory=dict)
     migration_checkpoints: dict[str, MigrationCheckpoint] = field(default_factory=dict)
     leader_migrant_ancestors: dict[tuple[int, int], frozenset[str]] = field(default_factory=dict)
-    emigration_changes: set[tuple[int, int]] = field(default_factory=set)
     route_migrants: dict[tuple[int, int], int] = field(default_factory=dict)
     arrivals: list[tuple[int, int, int, int, int]] = field(default_factory=list)
     generation_summaries: dict[tuple[int, int], GenerationSummary] = field(default_factory=dict)
@@ -263,17 +258,12 @@ def record_generation(log: EventLog, event: Mapping[str, Any]) -> None:
     except ValidationError:
         return
     log.generation_summaries[(island, generation)] = summary
-    selected = event.get("selected_offspring_ids")
-    if generation > 0 and isinstance(selected, list) and all(isinstance(identifier, str) and identifier for identifier in selected):
-        log.selected_offspring[island, generation] = tuple(dict.fromkeys(selected))
     best = event.get("best_individual_id")
     if isinstance(best, str) and best and summary.best_fitness is not None:
         log.generation_leaders[(island, generation)] = best, summary.best_fitness
         ancestors = event.get("best_migrant_ancestor_ids")
         if isinstance(ancestors, list) and all(isinstance(token, str) and token for token in ancestors):
             log.leader_migrant_ancestors[(island, generation)] = frozenset(ancestors)
-    if event.get("population_changed_by_emigration") is True:
-        log.emigration_changes.add((island, generation))
 
 
 # Keeps the first island_end per island, with only IslandEnd's fields.
@@ -337,15 +327,12 @@ def run_meta(log: EventLog) -> RunMeta:
         instance=datasets.get("instance_sha256"),
         migration_ids=dict(log.migration_ids),
         generation_leaders=dict(log.generation_leaders),
-        selected_offspring=dict(log.selected_offspring),
         migration_replacements=dict(log.migration_replacements),
         migration_checkpoints=dict(log.migration_checkpoints),
         leader_migrant_ancestors=dict(log.leader_migrant_ancestors),
-        emigration_changes=frozenset(log.emigration_changes),
         migration_interval=migration.get("interval") if type(migration.get("interval")) is int else None,
         migration_size=migration.get("num_migrants") if type(migration.get("num_migrants")) is int else None,
         copy_migrants=migration.get("copy_migrants") if type(migration.get("copy_migrants")) is bool else None,
-        native_local_search=start.get("lon_node_mode") == "native_local_search",
         configured_islands=start.get("num_islands") if type(start.get("num_islands")) is int and 0 < start["num_islands"] <= 1024 else None,
         experiment_seed=seed if type(seed) is int else None,
         search_config_id=_config_id(config, {"_runtime", "run_id", "seed", "benchmark", "benchmark_params", "migration", "description", "logging"}),

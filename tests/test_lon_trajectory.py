@@ -83,7 +83,7 @@ def test_lineage_outcomes_are_censored_and_same_basin_dwell_is_separate():
         return Basin(str(row.fitness), row.fitness, vector=(row.fitness,))
 
     def build(data):
-        return build_trajectory(data, rows, [], project, lambda row: "", lambda identifier: 3, 0)
+        return build_trajectory(data, rows, [], project, lambda identifier: 3, 0)
 
     trajectory, windows = build(meta)
     assert trajectory is not None
@@ -122,10 +122,9 @@ def test_lineage_outcomes_are_censored_and_same_basin_dwell_is_separate():
     assert absent is not None and not absent.migration_edges
     assert absent.migrations[0].migrant_ancestry_retained is False
 
-    native, _ = build(replace(meta, native_local_search=True))
-    assert native is None
-    certified, _ = build_trajectory(replace(meta, native_local_search=True), rows, [], project, lambda row: str(row.fitness), lambda _: None, 0)
-    assert certified is not None and certified.mode == "native_local_search"
+    move_mode, _ = build(replace(meta, copy_migrants=False))
+    assert move_mode is not None and not move_mode.migration_edges
+    assert move_mode.migrations[0].reason == "lineage_unavailable"
 
 
 @pytest.mark.parametrize(
@@ -158,7 +157,7 @@ def test_receipt_checkpoint_can_use_logged_parents(algorithm, copy_migrants, par
         migration_checkpoints={"arrival": MigrationCheckpoint("delivery", 1, 1, 0, "before")},
     )
     trajectory, _ = build_trajectory(
-        meta, rows, [], lambda row: Basin(str(row.fitness), row.fitness, vector=(row.fitness,)), lambda row: "", lambda identifier: None, 0
+        meta, rows, [], lambda row: Basin(str(row.fitness), row.fitness, vector=(row.fitness,)), lambda identifier: None, 0
     )
     assert trajectory is not None
     response = trajectory.migrations[0]
@@ -245,7 +244,6 @@ def rastrigin_run_logs(*, migration_enabled=True):
                     "best_fitness": fitness,
                     "maximising": False,
                     "best_migrant_ancestor_ids": ["1-2"] if migration_enabled and island == 1 and generation >= 2 else [],
-                    "population_changed_by_emigration": False,
                 }
             )
             indices += 1
@@ -344,7 +342,6 @@ def test_checkpoint_paths_preserve_worsening_moves_and_migration_boundaries():
         [],
         lambda row: Basin(str(scores[row.individual_id]), scores[row.individual_id], vector=(row.fitness,)),
         lambda _: None,
-        lambda _: None,
         0,
     )
     assert trajectory is not None
@@ -376,7 +373,6 @@ def test_certified_dwell_counts_unmapped_checkpoints_and_sync_needs_every_island
         basins,
         [],
         0,
-        mode="shadow_local_search",
         expected_islands=[0, 1],
         migration_interval=None,
         migration_size=None,
@@ -463,7 +459,6 @@ def test_two_funnels_with_known_migration_responses():
         basins,
         observations,
         0,
-        mode="shadow_local_search",
         expected_islands=[0, 1, 2, 3],
         migration_interval=2,
         migration_size=1,
@@ -533,7 +528,6 @@ def test_same_basin_responses_distinguish_retained_ancestry_from_absorption(reta
         basins,
         [arrival],
         0,
-        mode="shadow_local_search",
         expected_islands=[0],
         migration_interval=2,
         migration_size=1,
