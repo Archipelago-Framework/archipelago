@@ -348,6 +348,10 @@ class BestLineage(BaseModel):
     flows: list[LineageFlow]
     # Migrants in the best's ancestry.
     migration_count: int
+    # Foreign shares of the other individuals the best's island evaluated in the best's generation, ascending.
+    cohort_foreign_shares: list[float]
+    # Their exact average, taken before the shares are thinned; None when the best had no generation-mates.
+    cohort_mean: float | None
 
 
 type IslandLineage = Annotated[BestLineage | ExplainabilityAnalysisUnavailable, Field(discriminator="status")]

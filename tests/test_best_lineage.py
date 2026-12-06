@@ -75,11 +75,12 @@ def test_traces_each_islands_best_through_its_migrations() -> None:
     assert flows[3] == {(1, 1, 0): 0.25, (1, 1, 1): 0.75}
     assert flows[5] == {(1, 0, 0): 0.25, (1, 0, 1): 0.75}
     assert back.migration_count == 2
+    assert back.cohort_foreign_shares == [0.0] and back.cohort_mean == 0.0
 
     trial = lineage_of(result, 1)
     assert [(share.island_id, share.share) for share in trial.founders] == [(1, 0.75), (0, 0.25)]
     alone = lineage_of(result, 2)
-    assert alone.migration_count == 0 and alone.columns == [0]
+    assert alone.migration_count == 0 and alone.columns == [0] and alone.cohort_mean is None
 
 
 def test_stream_matches_batch() -> None:

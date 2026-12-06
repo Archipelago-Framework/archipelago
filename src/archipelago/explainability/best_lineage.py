@@ -1,6 +1,7 @@
 from bisect import bisect_left
 from collections import defaultdict, deque
 from collections.abc import Mapping, Sequence
+from math import fsum
 from typing import Any
 
 from ..models import (
@@ -16,6 +17,7 @@ from .lineage import LineageRow, Node, build_graph
 
 MAX_ROWS = 300_000  # bounds analysis time
 COLUMNS = 10  # generations the flows are sampled at, the best's own included
+MAX_COHORT = 500  # cohort shares kept per best, sampled evenly beyond that
 
 # (parent id, share of the child it passed on) per parent.
 type Links = tuple[tuple[str, float], ...]
@@ -97,13 +99,17 @@ def attribute_lineage(rows: Sequence[LineageRow], bests: Sequence[IslandBest], p
     links, order = pedigree(rows, build_graph(rows), params)
     mixes = founder_mixes(order, links, by_id)
     position = {node_id: i for i, node_id in enumerate(order)}
+    cohorts: dict[tuple[int, int | None], list[str]] = defaultdict(list)
+    for row in rows:
+        cohorts[(row.island_id, row.generation)].append(row.individual_id)
 
     islands: dict[int, IslandLineage] = {}
     for best in bests:
         try:
             if best.individual_id not in mixes:
                 raise ValueError("the best's ancestry is incomplete or cyclic.")
-            islands[best.island_id] = trace_best(by_id[best.individual_id], by_id, links, position, mixes)
+            cohort = [node_id for node_id in cohorts[(best.island_id, best.generation)] if node_id != best.individual_id]
+            islands[best.island_id] = trace_best(by_id[best.individual_id], by_id, links, position, mixes, cohort)
         except ValueError as error:
             islands[best.island_id] = ExplainabilityAnalysisUnavailable(detail=f"Island {best.island_id}: {error}")
     return LineageAttribution(islands=islands)
@@ -115,6 +121,7 @@ def trace_best(
     links: Mapping[str, Links],
     position: Mapping[str, int],
     mixes: Mapping[str, Mix],
+    cohort: Sequence[str],
 ) -> BestLineage:
     ancestry = {best.individual_id}
     pending = [best.individual_id]
@@ -162,6 +169,10 @@ def trace_best(
                 settle(target, island, bisect_left(columns, generation), mixes[parent], state, share * weight)
 
     mix = mixes[best.individual_id]
+    shares = sorted(1 - mixes[node_id].get(best.island_id, 0.0) for node_id in cohort if node_id in mixes)
+    cohort_mean = fsum(shares) / len(shares) if shares else None
+    if len(shares) > MAX_COHORT:
+        shares = [shares[round(i * (len(shares) - 1) / (MAX_COHORT - 1))] for i in range(MAX_COHORT)]
     return BestLineage(
         island_id=best.island_id,
         ancestry_size=len(ancestry),
@@ -173,4 +184,6 @@ def trace_best(
             if share > 1e-9
         ],
         migration_count=migration_count,
+        cohort_foreign_shares=shares,
+        cohort_mean=cohort_mean,
     )
