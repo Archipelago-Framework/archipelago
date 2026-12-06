@@ -11,6 +11,7 @@ from ..models import (
     IslandLineage,
     LineageAttribution,
     LineageFlow,
+    LineageMoment,
     LineageShare,
     LineageStep,
 )
@@ -93,7 +94,9 @@ def sample_columns(generation: int) -> list[int]:
     return [round(i * generation / steps) for i in range(steps + 1)] if steps else [0]
 
 
-def attribute_lineage(rows: Sequence[LineageRow], bests: Sequence[IslandBest], params: Mapping[int, Mapping[str, Any]]) -> LineageAttribution:
+def attribute_lineage(
+    rows: Sequence[LineageRow], bests: Sequence[IslandBest], params: Mapping[int, Mapping[str, Any]], maximising: bool
+) -> LineageAttribution:
     if not rows or len(rows) > MAX_ROWS:
         raise ValueError(f"Expected between 1 and {MAX_ROWS:,} evaluation records.")
     by_id = {row.individual_id: row for row in rows}
@@ -110,7 +113,7 @@ def attribute_lineage(rows: Sequence[LineageRow], bests: Sequence[IslandBest], p
             if best.individual_id not in mixes:
                 raise ValueError("the best's ancestry is incomplete or cyclic.")
             cohort = [node_id for node_id in cohorts[(best.island_id, best.generation)] if node_id != best.individual_id]
-            islands[best.island_id] = trace_best(by_id[best.individual_id], by_id, links, position, mixes, cohort)
+            islands[best.island_id] = trace_best(by_id[best.individual_id], by_id, links, position, mixes, cohort, maximising)
         except ValueError as error:
             islands[best.island_id] = ExplainabilityAnalysisUnavailable(detail=f"Island {best.island_id}: {error}")
     return LineageAttribution(islands=islands)
@@ -123,6 +126,7 @@ def trace_best(
     position: Mapping[str, int],
     mixes: Mapping[str, Mix],
     cohort: Sequence[str],
+    maximising: bool,
 ) -> BestLineage:
     ancestry = {best.individual_id}
     pending = [best.individual_id]
@@ -181,6 +185,7 @@ def trace_best(
     while links[lineage[-1]]:
         lineage.append(max((parent for parent, _ in links[lineage[-1]]), key=lambda parent: (carried[parent], parent)))
     lineage.reverse()
+    marked = lineage_moments([rows[node_id] for node_id in lineage], maximising)
     return BestLineage(
         island_id=best.island_id,
         ancestry_size=len(ancestry),
@@ -203,6 +208,7 @@ def trace_best(
                 operator=rows[node_id].operator,
                 share=carried[node_id],
                 others=other_parents(node_id, lineage[i - 1] if i else None, links, rows, carried[node_id]),
+                moments=marked[i],
             )
             for i, node_id in enumerate(lineage)
         ],
@@ -216,3 +222,19 @@ def other_parents(node_id: str, chosen: str | None, links: Mapping[str, Links], 
         if parent != chosen:
             by_island[rows[parent].island_id] += share * weight
     return [LineageShare(island_id=island, share=part) for island, part in sorted(by_island.items(), key=lambda item: (-item[1], item[0]))]
+
+
+# Improvements are measured in the run's direction, so higher is better when maximising.
+def lineage_moments(steps: Sequence[LineageRow], maximising: bool) -> list[list[LineageMoment]]:
+    moments: list[list[LineageMoment]] = [[] for _ in steps]
+    moments[0].append("founder")
+    sign = -1 if maximising else 1
+    gains = {i: sign * (steps[i - 1].fitness - step.fitness) for i, step in enumerate(steps[:-1]) if i and step.operator != "migration_arrival"}
+    for i in sorted((i for i, gain in gains.items() if gain > 0), key=lambda i: (-gains[i], i))[:3]:
+        moments[i].append("improvement")
+    for i, step in enumerate(steps):
+        if i and step.operator == "migration_arrival":
+            moments[i].append("migration")
+    if len(steps) > 1:
+        moments[-1].append("best")
+    return moments

@@ -336,6 +336,10 @@ class LineageFlow(BaseModel):
     share: float
 
 
+# What happened at a step of a dominant lineage worth marking.
+type LineageMoment = Literal["founder", "migration", "improvement", "best"]
+
+
 # One individual on the best's dominant lineage, with the share of the best that passed through it.
 # others is what its other parents passed on of the best, by their island.
 class LineageStep(BaseModel):
@@ -346,6 +350,8 @@ class LineageStep(BaseModel):
     operator: str | None
     share: float
     others: list[LineageShare]
+    # Its founder, every move between islands, the steps that improved most on the step before, and the best.
+    moments: list[LineageMoment]
 
 
 class BestLineage(BaseModel):

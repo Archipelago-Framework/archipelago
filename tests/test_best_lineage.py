@@ -4,6 +4,8 @@ from typing import Any
 import pytest
 
 from archipelago import BestLineage, ClusterStream, ExplainabilityAnalysisUnavailable, LineageAttribution, Result, cluster_run
+from archipelago.explainability.best_lineage import lineage_moments
+from archipelago.explainability.lineage import LineageRow
 
 CONFIG = {"birch": True}
 
@@ -76,6 +78,8 @@ def test_traces_each_islands_best_through_its_migrations() -> None:
     assert flows[5] == {(1, 0, 0): 0.25, (1, 0, 1): 0.75}
     assert back.migration_count == 2
     assert back.cohort_foreign_shares == [0.0] and back.cohort_mean == 0.0
+    # The trial improved on its target, and the migrant that carried it home is also the best.
+    assert [step.moments for step in back.dominant_lineage] == [["founder"], ["improvement"], ["migration", "best"]]
     # The trial takes 1 - cr = 0.75 from its target on the dominant lineage and the rest from the migrant donor on island 1.
     steps = [
         (step.individual_id, step.island_id, step.share, [(other.island_id, other.share) for other in step.others]) for step in back.dominant_lineage
@@ -110,3 +114,14 @@ def test_unresolved_ancestry_only_affects_the_bests_descending_from_it(origin: s
         assert isinstance(lineage, ExplainabilityAnalysisUnavailable)
         assert "incomplete or cyclic" in lineage.detail
     assert attribution.islands[2].status == "ready"
+
+
+def test_marks_the_largest_improvements_whichever_way_the_run_optimises() -> None:
+    def step(fitness: float, operator: str = "crossover") -> LineageRow:
+        return LineageRow("x", 0, fitness, (), operator, None, None, 0)
+
+    # Falls of 40, 5, 35 and 2, then a migrant, then the best; the fall of 2 is the smallest of four improvements.
+    line = [step(100, "init"), step(60), step(55), step(20), step(18), step(18, "migration_arrival"), step(10)]
+    assert lineage_moments(line, maximising=False) == [["founder"], ["improvement"], ["improvement"], ["improvement"], [], ["migration"], ["best"]]
+    # When higher is better, none of those falls is an improvement.
+    assert lineage_moments(line, maximising=True) == [["founder"], [], [], [], [], ["migration"], ["best"]]

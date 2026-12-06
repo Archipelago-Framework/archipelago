@@ -33,7 +33,7 @@ def finish(
     return Explainability(
         shapley=shapley_result(analyses, run),
         attractors=_result("Attractor analysis", lambda: analyse_attractors(evaluations, meta, config)),
-        lineage=_result("Lineage analysis", lambda: attribute_lineage(analyses.rows, bests, meta.island_algorithm_params)),
+        lineage=_result("Lineage analysis", lambda: attribute_lineage(analyses.rows, bests, meta.island_algorithm_params, run.maximising)),
     )
 
 
