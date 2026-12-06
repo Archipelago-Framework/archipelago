@@ -14,6 +14,7 @@ class LineageRow(NamedTuple):
     operator: str | None
     origin_island: int | None
     origin_individual_id: str | None
+    generation: int | None = None
 
 
 def lineage_row(row: Mapping[str, Any]) -> LineageRow:
@@ -25,6 +26,7 @@ def lineage_row(row: Mapping[str, Any]) -> LineageRow:
         row.get("operator"),
         row.get("origin_island"),
         row.get("origin_individual_id"),
+        int(row["generation"]) if row.get("generation") is not None else None,
     )
 
 

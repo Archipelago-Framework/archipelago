@@ -53,6 +53,8 @@ class RunMeta:
     island_ends: dict[int, IslandEnd] = field(default_factory=dict)
     stagnation_generations: int | None = None
     objective_direction_recorded: bool = False
+    # The first island_start's algorithm_params per island.
+    island_algorithm_params: dict[int, dict[str, Any]] = field(default_factory=dict)
 
 
 @dataclass(frozen=True)
@@ -154,6 +156,7 @@ class EventLog:
     arrivals: list[tuple[int, int, int, int, int]] = field(default_factory=list)
     generation_summaries: dict[tuple[int, int], GenerationSummary] = field(default_factory=dict)
     island_ends: dict[int, IslandEnd] = field(default_factory=dict)
+    island_algorithm_params: dict[int, dict[str, Any]] = field(default_factory=dict)
 
 
 def migration_pairs(event: Mapping[str, Any]) -> list[tuple[str, str]]:
@@ -207,6 +210,9 @@ def apply_event(log: EventLog, event: Mapping[str, Any]) -> None:
         log.started_islands.append(island_id)
         if log.first_island is None:
             log.first_island = event
+        params = event.get("algorithm_params")
+        if isinstance(params, Mapping):
+            log.island_algorithm_params.setdefault(island_id, dict(params))
         offset = event.get("clock_offset_ns")
         if offset is not None:
             log.clock_offsets[island_id] = offset / 1e9
@@ -247,6 +253,7 @@ def run_meta(log: EventLog) -> RunMeta:
         island_ends=dict(log.island_ends),
         stagnation_generations=_optional_int(((start.get("config") or {}).get("termination") or {}).get("stagnation_generations")),
         objective_direction_recorded=isinstance(maximising, bool),
+        island_algorithm_params=dict(log.island_algorithm_params),
     )
 
 
