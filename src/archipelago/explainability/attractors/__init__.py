@@ -10,7 +10,7 @@ from ...models import AttractorAnalysis, ExplainabilityAnalysisUnavailable
 from ...records import Evaluation, RunMeta
 from .episodes import detect_episodes
 from .layout import build_layout
-from .locations import CONTINUOUS, assign_locations
+from .locations import CONTINUOUS, assign_locations, with_location
 from .network import build_network
 
 
@@ -31,12 +31,12 @@ def analyse_attractors(evaluations: Sequence[Evaluation], meta: RunMeta, config:
     encoding = meta.genome_encoding or (evaluations[0].genome_encoding if evaluations else None)
     if encoding is None:
         return ExplainabilityAnalysisUnavailable(detail="Attractor analysis unavailable: genome encoding was not recorded")
-    representatives = assign_locations(stalls, meta.benchmark_params, settings.coordinate_epsilon)
-    episodes = [stall.episode for stall in stalls]
-    coverage.unlocated_episodes = sum(ep.node_id is None for ep in episodes)
-    if coverage.unlocated_episodes:
-        coverage.complete = False
-        warnings.append(f"Qualifying episodes without a usable location: {coverage.unlocated_episodes}")
+    representatives, nodes = assign_locations(stalls, meta.benchmark_params, settings.coordinate_epsilon)
+    episodes = [with_location(stall.episode, nodes) for stall in stalls]
+    unlocated = sum(ep.node_id is None for ep in episodes)
+    if unlocated:
+        coverage = coverage.model_copy(update={"unlocated_episodes": unlocated, "complete": False})
+        warnings.append(f"Qualifying episodes without a usable location: {unlocated}")
     layout, coordinates = build_layout(representatives, encoding, meta.benchmark_params, config.seed)
     network = build_network(episodes, representatives, coordinates, coverage.included_islands)
     return AttractorAnalysis(

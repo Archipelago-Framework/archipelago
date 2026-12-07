@@ -9,7 +9,7 @@ import numpy as np
 
 from archipelago.config import DRIFT_TOLERANCE, WEIGHT_TOLERANCE, AttractorConfig
 from archipelago.explainability.attractors.episodes import detect_episodes
-from archipelago.explainability.attractors.locations import Representative, assign_locations
+from archipelago.explainability.attractors.locations import Representative, assign_locations, with_location
 from archipelago.graph.state import GraphState, add_rows
 from archipelago.models import AttractorEpisode, Graph, GraphDelta, IslandEnd
 from archipelago.records import Evaluation, RunMeta
@@ -306,5 +306,5 @@ def match_attractor_locations(
         evaluations.extend((incumbent, attractor_history(9, 9, island=island)[1]))
     meta = attractor_metadata(*([2] * len(incumbents)))
     stalls, _ = detect_episodes(evaluations, meta, AttractorConfig(min_stall_evaluations=1))
-    representatives = assign_locations(list(reversed(stalls)), params or {}, epsilon)
-    return representatives, [stall.episode for stall in stalls]
+    representatives, nodes = assign_locations(list(reversed(stalls)), params or {}, epsilon)
+    return representatives, [with_location(stall.episode, nodes) for stall in stalls]

@@ -6,7 +6,7 @@ from conftest import attractor_history, attractor_metadata
 
 from archipelago import AttractorConfig
 from archipelago.explainability.attractors.episodes import detect_episodes
-from archipelago.explainability.attractors.locations import assign_locations
+from archipelago.explainability.attractors.locations import assign_locations, with_location
 from archipelago.explainability.attractors.network import Network, build_network
 from archipelago.records import Evaluation, RunMeta
 
@@ -83,8 +83,8 @@ def test_missing_island_end_and_missing_island_records_have_distinct_coverage() 
 
 def _network(rows: list[Evaluation], meta: RunMeta, threshold: int) -> Network:
     stalls, coverage = detect_episodes(rows, meta, AttractorConfig(min_stall_evaluations=threshold))
-    representatives = assign_locations(stalls, {"dimension": 2}, 1e-5)
-    episodes = [stall.episode for stall in stalls]
+    representatives, nodes = assign_locations(stalls, {"dimension": 2}, 1e-5)
+    episodes = [with_location(stall.episode, nodes) for stall in stalls]
     # Coordinates are supplied separately. This fixture uses the original 2D positions.
     coordinates = [(float(rep.location[0]), float(rep.location[1])) for rep in representatives]
     return build_network(episodes, representatives, coordinates, coverage.included_islands)
