@@ -55,13 +55,13 @@ def test_parent_ids_produce_complementary_credit_without_genomes() -> None:
         row("a", 0, 100, operator="init", genome_repr=[123]),
         row("b", 1, 100, operator="init"),
         row("m", 1, 80, ["a"], "migration_arrival", origin_island=0, origin_individual_id="a"),
-        row("w", 1, 10, ["b", "m"]),
+        row("w", 1, 1, ["b", "m"]),
     ]
     analyses = Analyses()
     add(analyses, rows)
     result = shapley(analyses)
     assert isinstance(result, ShapleyAttribution)
-    assert values(result.islands) == [45, 45]
+    assert values(result.islands) == [1, 1]
     assert [player.player for player in result.routes.players] == [(0, 1)]
     assert "genome" not in repr(analyses.rows)
     assert "genome" not in result.model_dump_json()
@@ -79,14 +79,14 @@ def test_ready_and_unavailable_results_round_trip_through_json() -> None:
 
 def test_chunking_and_original_input_mutation_do_not_change_lineage() -> None:
     initial = row("a", 0, 100, operator="init")
-    child = row("b", 0, 25, ["a"])
+    child = row("b", 0, 1, ["a"])
     analyses = Analyses()
     add(analyses, [initial])
     add(analyses, [child])
     child["parent_ids"].append("not-recorded")
     result = shapley(analyses)
     assert isinstance(result, ShapleyAttribution)
-    assert result.islands.full_value == 75
+    assert result.islands.full_value == 2
 
 
 def test_missing_operator_does_not_invent_initial_population() -> None:
@@ -137,12 +137,12 @@ def test_unresolved_ancestry_keeps_coverage_and_retained_pso_origin_is_only_prov
             row("a", 0, 100, operator="init"),
             row("b", 1, 100, operator="init"),
             row("p", 1, 1, [], "pso_move", origin_island=0, origin_individual_id="a"),
-            row("w", 1, 5, ["b"], "pso_move", origin_island=0, origin_individual_id="a"),
+            row("w", 1, 10, ["b"], "pso_move", origin_island=0, origin_individual_id="a"),
         ]
     )
     assert (result.coverage.evaluations, result.coverage.supported) == (4, 3)
     assert result.routes.players == []
-    assert result.routes.empty_value == 95
+    assert result.routes.empty_value == 1
 
 
 def test_maximising_controls_direction() -> None:
@@ -156,11 +156,11 @@ def test_full_parent_lineage_not_any_parent_path() -> None:
         row("a", 0, 100, operator="init"),
         row("b", 1, 100, operator="init"),
         row("c", 1, 80, ["a"], "migration_arrival", origin_island=0, origin_individual_id="a"),
-        row("d", 1, 10, ["b", "c"]),
+        row("d", 1, 1, ["b", "c"]),
     ]
     result = attribute(rows)
-    assert values(result.islands) == [45, 45]
-    assert result.routes.full_value == 90
+    assert values(result.islands) == [1, 1]
+    assert result.routes.full_value == 2
     assert result.routes.empty_value == 0
     assert result.coverage.supported == 4
 
@@ -169,14 +169,33 @@ def test_migration_game_only_allocates_gain_beyond_local_only() -> None:
     rows = [
         row("a", 0, 100, operator="init"),
         row("b", 1, 100, operator="init"),
-        row("l", 0, 60, ["a"]),
-        row("m", 1, 60, ["l"], "migration_arrival", origin_island=0, origin_individual_id="l"),
-        row("w", 1, 20, ["b", "m"]),
+        row("l", 0, 10, ["a"]),
+        row("m", 1, 10, ["l"], "migration_arrival", origin_island=0, origin_individual_id="l"),
+        row("w", 1, 1, ["b", "m"]),
     ]
     game = attribute(rows).routes
-    assert game.empty_value == 40
-    assert game.full_value == 80
-    assert values(game) == [40]
+    assert game.empty_value == 1
+    assert game.full_value == 2
+    assert values(game) == [1]
+
+
+def test_gains_use_the_convergence_scale() -> None:
+    # Minimising with every fitness above 0 counts orders of magnitude, so the late fall from 1 to 0.0001 counts twice the early 100 to 1.
+    late = row("l", 1, 0.0001, ["b", "m"])
+    rows = [
+        row("a", 0, 100, operator="init"),
+        row("b", 1, 100, operator="init"),
+        row("e", 0, 1, ["a"]),
+        row("m", 1, 1, ["e"], "migration_arrival", origin_island=0, origin_individual_id="e"),
+        late,
+    ]
+    result = attribute(rows)
+    assert (result.scale, result.islands.full_value) == ("log", 6)
+    assert values(result.islands) == [4, 2]
+    # A fitness of 0 rules the log scale out, as does maximising.
+    late["fitness"] = 0
+    assert (attribute(rows).scale, attribute(rows).islands.full_value) == ("linear", 100)
+    assert attribute(rows, maximising=True).scale == "linear"
 
 
 def test_maximisation_and_input_order_independence() -> None:

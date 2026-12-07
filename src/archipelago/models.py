@@ -184,6 +184,8 @@ class LineageCoverage(BaseModel):
 # The two games have different empty values, so their Shapley values must not be added together.
 class ShapleyAttribution(BaseModel):
     status: Literal["ready"] = "ready"
+    # Gains in orders of magnitude (log) or in fitness
+    scale: Literal["log", "linear"]
     baseline_fitness: float
     observed_best_fitness: float
     supported_best_fitness: float
