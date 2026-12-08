@@ -277,7 +277,7 @@ class AttractorLayout(BaseModel):
     original_dimension: int | None
     feature_metric: Literal["l2", "hamming", "jaccard"] | None
     normalisation: Literal["benchmark-bounds", "raw-units", "feature-adapter", "none"]
-    coordinate_scaling: Literal["axis-min-max", "none"]
+    variance_kept: float | None
     seed: int
 
 

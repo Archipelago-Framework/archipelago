@@ -1,7 +1,7 @@
 from __future__ import annotations
 
 from collections.abc import Sequence
-from typing import Any, Literal
+from typing import Any
 
 import numpy as np
 
@@ -22,20 +22,19 @@ def _feature_matrix(adapter: Adapter, representatives: Sequence[Representative])
     return matrix
 
 
-def _project(matrix: np.ndarray, metric: Metric, seed: int, method: Literal["mds"] | None) -> list[tuple[float, float]]:
+def _project(matrix: np.ndarray, metric: Metric, seed: int) -> tuple[list[tuple[float, float]], float | None]:
     if not np.isfinite(matrix).all():
         raise ValueError("Attractor layout requires finite features")
     if len(matrix) < 2 or np.all(matrix == matrix[0]):
-        return [(0.0, 0.0)] * len(matrix)
+        return [(0.0, 0.0)] * len(matrix), None
 
-    projection, coordinates = fit(matrix, metric, seed, method=method)
+    projection, coordinates = fit(matrix, metric, seed)
     if not np.isfinite(coordinates).all():
         raise ValueError("Attractor projection returned non-finite coordinates")
-    # A rank-deficient fit can leave round-off on an otherwise flat axis. Do not scale that noise to the plot width.
     span = projection.span[:2]
     flat = span <= np.max(span) * np.finfo(np.float64).eps
-    xy = np.where(flat, 0.0, coordinates[:, :2])
-    return [(float(x), float(y)) for x, y in xy]
+    xy = coordinates[:, :2] * np.where(flat, 0.0, span / np.max(span))
+    return [(float(x), float(y)) for x, y in xy], projection.variance_kept_2d
 
 
 def build_layout(
@@ -58,7 +57,7 @@ def build_layout(
             original_dimension=None,
             feature_metric=None,
             normalisation="none",
-            coordinate_scaling="none",
+            variance_kept=None,
             seed=seed,
         ), []
 
@@ -72,7 +71,7 @@ def build_layout(
             original_dimension=dimension,
             feature_metric="l2",
             normalisation="raw-units",
-            coordinate_scaling="none",
+            variance_kept=None,
             seed=seed,
         ), coordinates
 
@@ -86,9 +85,8 @@ def build_layout(
         adapter = build_adapter(encoding, params, seed)
         normalisation = "feature-adapter"
 
-    override = "mds" if continuous else None
-    method = override or LAYOUT_BY_METRIC[adapter.metric.value]
-    coordinates = _project(_feature_matrix(adapter, representatives), adapter.metric, seed, override)
+    method = LAYOUT_BY_METRIC[adapter.metric.value]
+    coordinates, variance = _project(_feature_matrix(adapter, representatives), adapter.metric, seed)
     return AttractorLayout(
         method=method,
         x_axis=f"{method.upper()} 1",
@@ -97,6 +95,6 @@ def build_layout(
         original_dimension=dimension,
         feature_metric=adapter.metric.value,
         normalisation=normalisation,
-        coordinate_scaling="axis-min-max",
+        variance_kept=variance,
         seed=seed,
     ), coordinates
