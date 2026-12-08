@@ -56,6 +56,8 @@ class GraphState:
     row_fitness: np.ndarray = field(default_factory=lambda: _empty(np.float64))
     row_coords: np.ndarray = field(default_factory=lambda: _empty(np.float64, 3))
     row_eval: np.ndarray = field(default_factory=lambda: _empty(np.int64))
+    # Whether the row is a migrant copy arriving from another island.
+    row_arrival: np.ndarray = field(default_factory=lambda: _empty(bool))
     edges: int = 0
     edge_of: dict[tuple[int, int], int] = field(default_factory=dict)
     edge_pair: np.ndarray = field(default_factory=lambda: _empty(np.int64, 2))
@@ -102,6 +104,7 @@ def add_rows(
     fitness: np.ndarray,
     genome_hash: Sequence[str],
     coords: np.ndarray,
+    arrival: np.ndarray | None = None,
 ) -> None:
     count = len(individual_id)
     start = state.rows
@@ -129,10 +132,12 @@ def add_rows(
     state.row_fitness = grow(state.row_fitness, size)
     state.row_coords = grow(state.row_coords, size)
     state.row_eval = grow(state.row_eval, size)
+    state.row_arrival = grow(state.row_arrival, size, False)
     state.row_node[start:size] = node
     state.row_fitness[start:size] = fitness
     state.row_coords[start:size] = coords
     state.row_eval[start:size] = eval_index
+    state.row_arrival[start:size] = False if arrival is None else arrival
     state.rows = size
 
 
@@ -149,10 +154,11 @@ def island_best_rows(state: GraphState) -> dict[int, int]:
     return {int(i): int(r) for i, r in zip(island[heads].tolist(), rows[heads].tolist())}
 
 
-# The run best among the island best rows: the best fitness, then the earliest eval_index, then the lowest island id.
+# The run best among the island best rows: the best fitness, then the island that found it over those that received a copy,
+# then the lowest island id. eval_index counts per island, so it can't say which island got there first.
 def run_best_row(state: GraphState, best_rows: dict[int, int]) -> int | None:
     sign = -1.0 if state.maximising else 1.0
-    ranked = sorted(best_rows.items(), key=lambda item: (sign * state.row_fitness[item[1]], state.row_eval[item[1]], item[0]))
+    ranked = sorted(best_rows.items(), key=lambda item: (sign * state.row_fitness[item[1]], bool(state.row_arrival[item[1]]), item[0]))
     return ranked[0][1] if ranked else None
 
 
