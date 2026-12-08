@@ -26,6 +26,8 @@ class Evaluation(NamedTuple):
     genome_hash: str
     genome_repr: str | list[Any] | dict[str, Any]
     genome_repr_mode: str
+    # What produced the individual, e.g. migration_arrival; None when the record leaves it out.
+    operator: str | None = None
 
 
 @dataclass(frozen=True)
@@ -110,6 +112,7 @@ def _genome_repr(value: Any) -> str | list[Any] | dict[str, Any]:
 
 
 def parse_row(row: Mapping[str, Any], index: int) -> Evaluation:
+    operator = row.get("operator")
     return Evaluation(
         island_id=_field(row, index, "island_id", _int),
         eval_index=_field(row, index, "eval_index", _int),
@@ -123,6 +126,7 @@ def parse_row(row: Mapping[str, Any], index: int) -> Evaluation:
         genome_hash=_field(row, index, "genome_hash", _str),
         genome_repr=_field(row, index, "genome_repr", _genome_repr),
         genome_repr_mode=_field(row, index, "genome_repr_mode", _str),
+        operator=operator if isinstance(operator, str) else None,
     )
 
 

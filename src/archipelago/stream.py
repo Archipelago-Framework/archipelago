@@ -518,6 +518,7 @@ class ClusterStream:
             np.array([ev.fitness for ev in evs], dtype=np.float64),
             [ev.genome_hash for ev in evs],
             coords,
+            np.array([ev.operator == "migration_arrival" for ev in evs], dtype=bool),
         )
         lineage = []
         for offset, ev in enumerate(evs):

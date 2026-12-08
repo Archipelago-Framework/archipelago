@@ -19,7 +19,7 @@ SpecRow = tuple[int, int, int, float, str]
 
 
 # Add rows to a state. Default coords of row g (its global index) are (g, 2g, -g).
-def add_spec(state: GraphState, rows: list[SpecRow], coords: np.ndarray | None = None) -> None:
+def add_spec(state: GraphState, rows: list[SpecRow], coords: np.ndarray | None = None, arrival: list[bool] | None = None) -> None:
     start = state.rows
     if coords is None:
         index = np.arange(start, start + len(rows), dtype=np.float64)
@@ -33,6 +33,7 @@ def add_spec(state: GraphState, rows: list[SpecRow], coords: np.ndarray | None =
         np.array([r[3] for r in rows], dtype=np.float64),
         [r[4] for r in rows],
         coords,
+        None if arrival is None else np.array(arrival, dtype=bool),
     )
 
 

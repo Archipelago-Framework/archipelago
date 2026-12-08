@@ -151,6 +151,7 @@ def _cluster_run(
         np.array([ev.fitness for ev in used], dtype=np.float64),
         hashes,
         coords,
+        np.array([ev.operator == "migration_arrival" for ev in used], dtype=bool),
     )
     # Parents on another island are migrated copies; migrations cover those.
     lineage = [
