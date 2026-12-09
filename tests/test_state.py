@@ -75,10 +75,14 @@ def check_best_flags_minimising_with_ties_to_the_first_to_reach_it() -> None:
     assert cols["island_best"].tolist() == [False, True, False, True]
     assert cols["overall_best"].tolist() == [False, False, False, True]
     assert cols["run_best_row"] == 5
-    # Islands tied on the run best: the one that got there at the earlier eval_index wins, whatever its id.
+    # Islands tied on the run best: eval_index counts per island, so the lowest island id wins, not the smallest count.
     tied = columns(build(False, [(0, 0, 5, 1.0, "a"), (1, 1, 2, 1.0, "b"), (2, 2, 2, 1.0, "c")]), SPAN | {2: 4})
-    assert tied["run_best_row"] == 1
-    assert tied["overall_best"].tolist() == [False, True, False]
+    assert tied["run_best_row"] == 0
+    assert tied["overall_best"].tolist() == [True, False, False]
+    # A best spread by migration: the island that found it wins over the copies, though they landed at smaller counts.
+    copied = GraphState(maximising=False, weighted=False)
+    add_spec(copied, [(0, 0, 3, 1.0, "a"), (1, 1, 9, 1.0, "a"), (2, 2, 7, 1.0, "a")], arrival=[True, False, True])
+    assert columns(copied, SPAN | {2: 10})["run_best_row"] == 1
 
 
 def check_mean_is_clipped_into_the_node_range() -> None:

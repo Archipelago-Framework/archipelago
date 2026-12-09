@@ -28,6 +28,7 @@ class Evaluation(NamedTuple):
     genome_hash: str
     genome_repr: str | list[Any] | dict[str, Any]
     genome_repr_mode: str
+    # What produced the individual, e.g. migration_arrival; None when the record leaves it out.
     operator: str | None = None
     gp_exact_constants: object = None
 
@@ -78,6 +79,8 @@ class RunMeta:
     island_ends: dict[int, IslandEnd] = field(default_factory=dict)
     stagnation_generations: int | None = None
     objective_direction_recorded: bool = False
+    # The first island_start's algorithm_params per island.
+    island_algorithm_params: dict[int, dict[str, Any]] = field(default_factory=dict)
     reference_benchmark_params: dict[str, Any] | None = None
     reference_algorithm_params: dict[str, Any] = field(default_factory=dict)
     landscape: dict[str, Any] = field(default_factory=dict)
@@ -151,6 +154,7 @@ def _genome_repr(value: Any) -> str | list[Any] | dict[str, Any]:
 
 
 def parse_row(row: Mapping[str, Any], index: int) -> Evaluation:
+    operator = row.get("operator")
     return Evaluation(
         island_id=_field(row, index, "island_id", _int),
         eval_index=_field(row, index, "eval_index", _int),
@@ -164,7 +168,7 @@ def parse_row(row: Mapping[str, Any], index: int) -> Evaluation:
         genome_hash=_field(row, index, "genome_hash", _str),
         genome_repr=_field(row, index, "genome_repr", _genome_repr),
         genome_repr_mode=_field(row, index, "genome_repr_mode", _str),
-        operator=row["operator"] if isinstance(row.get("operator"), str) else None,
+        operator=operator if isinstance(operator, str) else None,
         gp_exact_constants=row.get("gp_exact_constants"),
     )
 
@@ -204,6 +208,7 @@ class EventLog:
     arrivals: list[tuple[int, int, int, int, int]] = field(default_factory=list)
     generation_summaries: dict[tuple[int, int], GenerationSummary] = field(default_factory=dict)
     island_ends: dict[int, IslandEnd] = field(default_factory=dict)
+    island_algorithm_params: dict[int, dict[str, Any]] = field(default_factory=dict)
 
 
 def migration_pairs(event: Mapping[str, Any]) -> list[tuple[str, str]]:
@@ -288,6 +293,9 @@ def apply_event(log: EventLog, event: Mapping[str, Any]) -> None:
         log.started_islands.append(island_id)
         if log.first_island is None:
             log.first_island = event
+        params = event.get("algorithm_params")
+        if isinstance(params, Mapping):
+            log.island_algorithm_params.setdefault(island_id, dict(params))
         offset = event.get("clock_offset_ns")
         if offset is not None:
             log.clock_offsets[island_id] = offset / 1e9
@@ -349,6 +357,7 @@ def run_meta(log: EventLog) -> RunMeta:
         island_ends=dict(log.island_ends),
         stagnation_generations=_optional_int(((start.get("config") or {}).get("termination") or {}).get("stagnation_generations")),
         objective_direction_recorded=isinstance(maximising, bool),
+        island_algorithm_params=dict(log.island_algorithm_params),
     )
 
 

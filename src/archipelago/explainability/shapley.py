@@ -1,9 +1,10 @@
 import random
 from collections.abc import Callable, Sequence
-from math import comb, sqrt
+from math import comb, log10, sqrt
 
+from ..convergence import log_scale
 from ..models import LineageCoverage, Player, RunInfo, ShapleyAttribution, ShapleyCoalition, ShapleyGame, ShapleyPlayer, ShapleyStep
-from .lineage import LineageRow, ancestry_masks, build_graph
+from .rows import LineageRow, ancestry_masks, build_graph
 
 MAX_ROWS = 300_000  # bounds analysis time
 MAX_SAMPLING_WORK = 50_000_000  # candidate checks per sampled game, a few seconds at most
@@ -28,7 +29,11 @@ def attribute_improvement(rows: Sequence[LineageRow], run: RunInfo) -> ShapleyAt
     routes = sorted({route for node in nodes.values() for route in node.routes})
     masks, unreached = ancestry_masks(nodes, islands, routes)
     sign = 1 if run.maximising else -1
-    gains = {node_id: max(0.0, (nodes[node_id].fitness - baseline) * sign) for node_id in masks}
+    # On the run's log scale a gain counts orders of magnitude, so late gains near 0 are not lost in the early ones.
+    log = log_scale(run.maximising, (node.fitness for node in nodes.values()))
+    gains = {
+        node_id: max(0.0, log10(baseline) - log10(nodes[node_id].fitness) if log else (nodes[node_id].fitness - baseline) * sign) for node_id in masks
+    }
 
     warnings = []
     excluded = len(nodes) - len(masks)
@@ -43,6 +48,7 @@ def attribute_improvement(rows: Sequence[LineageRow], run: RunInfo) -> ShapleyAt
         warnings.append(f"{excluded} evaluations lack fully resolved ancestry and are excluded ({listed}).")
 
     return ShapleyAttribution(
+        scale="log" if log else "linear",
         baseline_fitness=baseline,
         observed_best_fitness=best(node.fitness for node in nodes.values()),
         supported_best_fitness=best(nodes[node_id].fitness for node_id in masks),

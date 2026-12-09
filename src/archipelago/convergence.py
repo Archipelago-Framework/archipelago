@@ -1,7 +1,7 @@
 from __future__ import annotations
 
 import math
-from collections.abc import Callable, Mapping, Sequence
+from collections.abc import Callable, Iterable, Mapping, Sequence
 from dataclasses import dataclass
 from typing import Literal
 
@@ -9,6 +9,12 @@ from .models import Convergence, ConvergenceLevel, ConvergencePoint, GenerationS
 
 # The shares of the run's improvement whose crossing points are reported.
 CONVERGENCE_SHARES = (0.5, 0.9, 0.99, 0.999)
+
+
+# Errors that shrink towards 0 improve by orders of magnitude, so minimising runs whose values all stay above 0 are read on a log scale.
+def log_scale(maximising: bool, values: Iterable[float]) -> bool:
+    return not maximising and all(v > 0 for v in values)
+
 
 type Axis = Literal["generation", "evaluations"]
 
@@ -93,7 +99,7 @@ def convergence(history: Sequence[GenerationSummary], maximising: bool, ends: Se
     values = [v for s in series for v in s.best_so_far]
     start = pick([s.best_so_far[0] for s in series])
     final = pick(values)
-    log = not maximising and all(v > 0 for v in values)
+    log = log_scale(maximising, values)
 
     def scale(value: float) -> float:
         return math.log10(value) if log else value

@@ -152,6 +152,7 @@ def _cluster_run(
         np.array([ev.fitness for ev in used], dtype=np.float64),
         hashes,
         coords,
+        np.array([ev.operator == "migration_arrival" for ev in used], dtype=bool),
     )
     # Parents on another island are migrated copies; migrations cover those.
     lineage = [
@@ -218,9 +219,7 @@ def _cluster_run(
         island_bests=bests,
         run_best_island=run_best_island,
         convergence=convergence(list(run.meta.generation_summaries.values()), run.meta.maximising, list(run.meta.island_ends.values())),
-        explainability=explainability.finish(
-            analyses, run_info, attractor_context=explainability.AttractorContext(run.evaluations, run.meta, config)
-        ),
+        explainability=explainability.finish(analyses, run_info, run.evaluations, run.meta, config, bests),
         lon=build_lon(run.meta, run.evaluations, state, run.meta.migrations, config.tsp_reference, config.reference_sampling),
         malformed_rows=len(malformed),
         warnings=warnings,
