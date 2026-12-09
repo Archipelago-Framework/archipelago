@@ -229,7 +229,7 @@ class ClusterStream:
             island_bests=bests,
             run_best_island=run_best_island,
             convergence=convergence(list(meta.generation_summaries.values()), run_info.maximising, list(meta.island_ends.values())),
-            explainability=explainability.finish(self._analyses, run_info, self._released, meta, self.config, bests),
+            explainability=explainability.finish(self._analyses, run_info, self._released, meta, self.config, bests, self._pairs),
             lon=build_lon(meta, self._released, self._state, self._pairs, self.config.tsp_reference, self.config.reference_sampling),
             malformed_rows=len(self._malformed),
             warnings=self._warnings(),

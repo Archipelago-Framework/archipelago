@@ -384,10 +384,32 @@ class LineageAttribution(BaseModel):
     islands: dict[int, IslandLineage]
 
 
+class MigrationOutcome(BaseModel):
+    generation: int
+    source: int
+    target: int
+    migrant: float
+    # The receiving population's leader just before the delivery, or the island's best so far when the runner didn't log it.
+    baseline: float | None
+    baseline_kind: Literal["leader", "best_so_far"]
+    # The best score among the migrant's descendants on the receiving island until the next delivery there.
+    descendant_before_next: float | None
+    # Whether the island's leader a few generations later descends from the migrant; None when that can't be settled.
+    reached_leader: bool | None
+    unknown_reason: Literal["no_window", "several_deliveries", "another_migration", "no_leader", "no_lineage"] | None
+    leader_after: float | None
+
+
+class MigrationOutcomes(BaseModel):
+    status: Literal["ready"] = "ready"
+    outcomes: list[MigrationOutcome]
+
+
 class Explainability(BaseModel):
     shapley: Annotated[ShapleyAttribution | ExplainabilityAnalysisUnavailable, Field(discriminator="status")]
     attractors: Annotated[AttractorAnalysis | ExplainabilityAnalysisUnavailable, Field(discriminator="status")]
     lineage: Annotated[LineageAttribution | ExplainabilityAnalysisUnavailable, Field(discriminator="status")]
+    migration_outcomes: Annotated[MigrationOutcomes | ExplainabilityAnalysisUnavailable, Field(discriminator="status")]
 
 
 # Migrants that went from one island to another, counted from the migration events.

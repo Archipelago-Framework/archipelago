@@ -27,7 +27,7 @@ def run_info(maximising: bool = False) -> RunInfo:
 
 def shapley(analyses: Analyses, maximising: bool = False) -> ShapleyAttribution | ExplainabilityAnalysisUnavailable:
     meta = RunMeta(run_id="run-test", algorithm="ga", benchmark="sphere", migration_topology="ring", maximising=maximising, genome_encoding=None)
-    return finish(analyses, run_info(maximising), [], meta, Config(birch=True), []).shapley
+    return finish(analyses, run_info(maximising), [], meta, Config(birch=True), [], []).shapley
 
 
 def analyse(rows: list[Row], maximising: bool = False) -> ShapleyAttribution | ExplainabilityAnalysisUnavailable:
@@ -73,6 +73,7 @@ def test_ready_and_unavailable_results_round_trip_through_json() -> None:
             shapley=result,
             attractors=ExplainabilityAnalysisUnavailable(detail="not part of this test"),
             lineage=ExplainabilityAnalysisUnavailable(detail="not part of this test"),
+            migration_outcomes=ExplainabilityAnalysisUnavailable(detail="not part of this test"),
         )
         assert Explainability.model_validate_json(explainability.model_dump_json()) == explainability
 
