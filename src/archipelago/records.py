@@ -2,8 +2,6 @@ from __future__ import annotations
 
 from collections.abc import Callable, Mapping, Sequence
 from dataclasses import dataclass, field
-from hashlib import sha256
-from json import dumps
 from math import isfinite
 from typing import Any, NamedTuple
 
@@ -40,7 +38,6 @@ class MigrationCheckpoint:
     source_island: int
     target_island: int
     pre_best_id: str | None
-    pre_best_recorded: bool = False
 
 
 def pre_receipt_leader(receipt: MigrationCheckpoint, arrival: Evaluation | None, rows: Mapping[str, Evaluation]) -> Evaluation | None:
@@ -88,17 +85,10 @@ class RunMeta:
     instance: str | None = None
     migration_ids: dict[str, str] = field(default_factory=dict)
     generation_leaders: dict[tuple[int, int], tuple[str, float]] = field(default_factory=dict)
-    migration_replacements: dict[str, str] = field(default_factory=dict)
     migration_checkpoints: dict[str, MigrationCheckpoint] = field(default_factory=dict)
     leader_migrant_ancestors: dict[tuple[int, int], frozenset[str]] = field(default_factory=dict)
     migration_interval: int | None = None
-    migration_size: int | None = None
     copy_migrants: bool | None = None
-    configured_islands: int | None = None
-    experiment_seed: int | None = None
-    search_config_id: str | None = None
-    migration_config_id: str | None = None
-    landscape_id: str | None = None
 
 
 @dataclass(frozen=True)
@@ -201,7 +191,6 @@ class EventLog:
     migrations: list[tuple[str, str]] = field(default_factory=list)
     migration_ids: dict[str, str] = field(default_factory=dict)
     generation_leaders: dict[tuple[int, int], tuple[str, float]] = field(default_factory=dict)
-    migration_replacements: dict[str, str] = field(default_factory=dict)
     migration_checkpoints: dict[str, MigrationCheckpoint] = field(default_factory=dict)
     leader_migrant_ancestors: dict[tuple[int, int], frozenset[str]] = field(default_factory=dict)
     route_migrants: dict[tuple[int, int], int] = field(default_factory=dict)
@@ -223,10 +212,6 @@ def count_migrants(log: EventLog, event: Mapping[str, Any]) -> None:
     if isinstance(transfer, str):
         for _, arrived in migration_pairs(event):
             log.migration_ids[arrived] = transfer
-    # The runner fills the selected replacement slots with the first arrivals in order.
-    for arrived, replaced in zip(event.get("arrived_individual_ids") or (), event.get("replaced_individual_ids") or ()):
-        if isinstance(arrived, str) and isinstance(replaced, str):
-            log.migration_replacements.setdefault(arrived, replaced)
     source, destination = event.get("source_island"), event.get("dest_island")
     arrivals = event.get("arrived_individual_ids") or ()
     migrants = len(arrivals)
@@ -239,9 +224,7 @@ def count_migrants(log: EventLog, event: Mapping[str, Any]) -> None:
         and min(source, destination, generation) >= 0
     ):
         before = event.get("pre_migration_best_individual_id")
-        checkpoint = MigrationCheckpoint(
-            transfer, generation, source, destination, before if isinstance(before, str) else None, "pre_migration_best_individual_id" in event
-        )
+        checkpoint = MigrationCheckpoint(transfer, generation, source, destination, before if isinstance(before, str) else None)
         for arrival in arrivals:
             if isinstance(arrival, str):
                 log.migration_checkpoints.setdefault(arrival, checkpoint)
@@ -319,7 +302,6 @@ def run_meta(log: EventLog) -> RunMeta:
     migration = start.get("migration") or {}
     config = start.get("config") or {}
     landscape = datasets.get("landscape")
-    seed = config.get("seed") if isinstance(config, dict) else None
     maximising = log.maximising if log.maximising is not None else datasets.get("maximising")
     return RunMeta(
         run_id=str(_require(start, "run_id")),
@@ -337,17 +319,10 @@ def run_meta(log: EventLog) -> RunMeta:
         instance=datasets.get("instance_sha256"),
         migration_ids=dict(log.migration_ids),
         generation_leaders=dict(log.generation_leaders),
-        migration_replacements=dict(log.migration_replacements),
         migration_checkpoints=dict(log.migration_checkpoints),
         leader_migrant_ancestors=dict(log.leader_migrant_ancestors),
         migration_interval=migration.get("interval") if type(migration.get("interval")) is int else None,
-        migration_size=migration.get("num_migrants") if type(migration.get("num_migrants")) is int else None,
         copy_migrants=migration.get("copy_migrants") if type(migration.get("copy_migrants")) is bool else None,
-        configured_islands=start.get("num_islands") if type(start.get("num_islands")) is int and 0 < start["num_islands"] <= 1024 else None,
-        experiment_seed=seed if type(seed) is int else None,
-        search_config_id=_config_id(config, {"_runtime", "run_id", "seed", "benchmark", "benchmark_params", "migration", "description", "logging"}),
-        migration_config_id=_config_id(migration, set()),
-        landscape_id=_config_id(landscape, set()) if isinstance(landscape, dict) else None,
         clock_offsets=dict(log.clock_offsets),
         started_islands=tuple(log.started_islands),
         migrations=tuple(log.migrations),
@@ -359,16 +334,6 @@ def run_meta(log: EventLog) -> RunMeta:
         objective_direction_recorded=isinstance(maximising, bool),
         island_algorithm_params=dict(log.island_algorithm_params),
     )
-
-
-def _config_id(config: dict, exclude: set[str]) -> str | None:
-    if not config or not isinstance(config, dict):
-        return None
-    try:
-        payload = dumps({key: value for key, value in config.items() if key not in exclude}, sort_keys=True, separators=(",", ":"), allow_nan=False)
-    except (TypeError, ValueError):
-        return None
-    return sha256(payload.encode()).hexdigest()
 
 
 def parse_events(events: Sequence[Mapping[str, Any]]) -> RunMeta:
