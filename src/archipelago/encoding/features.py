@@ -167,9 +167,12 @@ def build_adapter(encoding: str, benchmark_params: dict[str, Any], seed: int) ->
 
 
 # A row's dense vector (and element ids for set-valued spaces).
-# Raises one of DECODE_ERRORS when the genome_repr is malformed.
+# Raises one of DECODE_ERRORS when the genome_repr is malformed or holds a NaN or infinite value.
 def encode(adapter: Adapter, ev: Evaluation) -> tuple[np.ndarray, np.ndarray | None]:
-    return adapter.encode(genome_mod.decode(ev.genome_repr, ev.genome_repr_mode, ev.genome_encoding))
+    vector, ids = adapter.encode(genome_mod.decode(ev.genome_repr, ev.genome_repr_mode, ev.genome_encoding))
+    if not np.isfinite(vector).all():
+        raise ValueError(f"evaluation {ev.individual_id}: the genome has a NaN or infinite value")
+    return vector, ids
 
 
 # encode(), once per distinct text genome, keyed by the text rather than a genome_hash a runner could get wrong.

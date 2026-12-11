@@ -320,3 +320,20 @@ def test_live_updates_carry_the_direction_and_route_totals(streamed: dict[str, t
         totals = [sum(r.migrants for r in u.migration_routes) for u in updates]
         assert totals == sorted(totals)
         assert updates[-1].migration_routes == result.migration_routes
+
+
+@pytest.mark.parametrize("streaming", [False, True])
+def test_non_finite_genome_is_a_malformed_row_not_a_failed_run(streaming: bool) -> None:
+    run = make_run(per_island=100)
+    bad = run.rows[50]
+    bad["genome_repr"] = [float("nan"), 1.0, 1.0, float("inf")]
+    config = Config(lsh=True, birch=True, denstream=True)
+    if streaming:
+        stream = ClusterStream(config)
+        stream.cluster(run.rows, run.events)
+        result = stream.finish()
+    else:
+        result = cluster_run(run.rows, run.events, config)
+    assert result.malformed_rows == 1
+    assert bad["individual_id"] in result.warnings[0]
+    no_non_finite(result.model_dump_json())
