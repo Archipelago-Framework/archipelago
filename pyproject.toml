@@ -1,6 +1,6 @@
 [project]
 name = "archipelago"
-version = "0.5.0"
+version = "0.6.0"
 description = "Clustering and Analysis Engine for Archipelago: explainability platform for island-model distributed Evolutionary Algorithms"
 readme = "README.md"
 license = "MIT"
