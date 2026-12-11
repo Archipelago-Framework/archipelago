@@ -19,12 +19,12 @@ def hash_tokens(tokens: list[bytes], seed: int) -> np.ndarray:
 
 # Project a set of element ids into `dimension` dims with signed hashing.
 def feature_hash(element_ids: np.ndarray, dimension: int, seed: int) -> np.ndarray:
-    vector = np.zeros(dimension, dtype=np.float64)
-    if element_ids.size:
-        mixed = (element_ids * np.uint64(0x9E3779B97F4A7C15)) ^ np.uint64(seed)
-        index = (mixed % np.uint64(dimension)).astype(np.int64)
-        sign = np.where((mixed >> np.uint64(63)) & np.uint64(1), -1.0, 1.0)
-        np.add.at(vector, index, sign)
+    if not element_ids.size:
+        return np.zeros(dimension, dtype=np.float64)
+    mixed = (element_ids * np.uint64(0x9E3779B97F4A7C15)) ^ np.uint64(seed)
+    index = (mixed % np.uint64(dimension)).astype(np.int64)
+    sign = np.where((mixed >> np.uint64(63)) & np.uint64(1), -1.0, 1.0)
+    vector = np.bincount(index, weights=sign, minlength=dimension)
     norm = np.linalg.norm(vector)
     if norm > 0:
         vector /= norm

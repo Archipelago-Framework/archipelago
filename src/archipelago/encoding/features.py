@@ -90,12 +90,17 @@ class PermutationAdapter:
 
     def encode(self, genome: Any) -> tuple[np.ndarray, np.ndarray | None]:
         tour = np.asarray(genome, dtype=np.int64)
-        nxt = np.roll(tour, -1)
+        nxt = np.concatenate((tour[1:], tour[:1]))
         low = np.minimum(tour, nxt)
         high = np.maximum(tour, nxt)
-        ids = (low * self.num_cities + high).astype(np.uint64)
-        ids = np.unique(ids)
+        ids = sorted_unique((low * self.num_cities + high).astype(np.uint64))
         return feature_hash(ids, self.dimension, self.seed), ids
+
+
+# np.unique for a small 1-D array, without its per-call overhead.
+def sorted_unique(values: np.ndarray) -> np.ndarray:
+    values = np.sort(values)
+    return values[np.r_[True, values[1:] != values[:-1]]] if values.size else values
 
 
 _TOKEN = re.compile(r"[A-Za-z_][A-Za-z_0-9]*|-?\d+\.?\d*|[(),]")
@@ -141,7 +146,7 @@ class ExpressionTreeAdapter:
 
     def encode(self, genome: Any) -> tuple[np.ndarray, np.ndarray | None]:
         shingles = subtree_shingles(str(genome))
-        ids = np.unique(hash_tokens([s.encode() for s in shingles], self.seed))
+        ids = sorted_unique(hash_tokens([s.encode() for s in shingles], self.seed))
         return feature_hash(ids, self.dimension, self.seed), ids
 
 
@@ -165,6 +170,20 @@ def build_adapter(encoding: str, benchmark_params: dict[str, Any], seed: int) ->
 # Raises one of DECODE_ERRORS when the genome_repr is malformed.
 def encode(adapter: Adapter, ev: Evaluation) -> tuple[np.ndarray, np.ndarray | None]:
     return adapter.encode(genome_mod.decode(ev.genome_repr, ev.genome_repr_mode, ev.genome_encoding))
+
+
+# encode(), once per distinct text genome, keyed by the text rather than a genome_hash a runner could get wrong.
+# Lists aren't cached: a key telling 1 from 1.0 and -0.0 from 0.0 would cost about what encoding does.
+def encode_once(
+    adapter: Adapter, ev: Evaluation, cache: dict[tuple[str, str], tuple[np.ndarray, np.ndarray | None]]
+) -> tuple[np.ndarray, np.ndarray | None]:
+    if not isinstance(ev.genome_repr, str):
+        return encode(adapter, ev)
+    key = (ev.genome_repr_mode, ev.genome_repr)
+    found = cache.get(key)
+    if found is None:
+        found = cache[key] = encode(adapter, ev)
+    return found
 
 
 # Streaming: the usable rows' vectors in processing order, grown as rows arrive.
@@ -210,6 +229,7 @@ def build_features(run: Run, seed: int) -> tuple[FeatureSet, list[str]]:
     generations: list[int] = []
     malformed: list[str] = []
     width = 0
+    cache: dict[tuple[str, str], tuple[np.ndarray, np.ndarray | None]] = {}
 
     for ev in run.evaluations:
         hashes.append(ev.genome_hash)
@@ -217,7 +237,7 @@ def build_features(run: Run, seed: int) -> tuple[FeatureSet, list[str]]:
         islands.append(ev.island_id)
         generations.append(ev.generation)
         try:
-            encoded = encode(adapter, ev)
+            encoded = encode_once(adapter, ev, cache)
         except DECODE_ERRORS:
             malformed.append(ev.individual_id)
             encoded = None

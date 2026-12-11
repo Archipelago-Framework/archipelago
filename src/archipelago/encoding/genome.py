@@ -4,6 +4,8 @@ import base64
 import struct
 from typing import Any
 
+import numpy as np
+
 REAL_VECTOR = "real_vector"
 REAL_VECTOR_VELOCITY = "real_vector_velocity"
 REAL_VECTOR_SIGMA = "real_vector_sigma"
@@ -60,8 +62,7 @@ def _decode_compact(value: Any, encoding: str) -> Any:
         # LSB-first within each byte. Get this backwards and you still get a
         # well-formed bitstring of the right length - it just isn't the right
         # individual. Fails completely silently, hence the hash check in the tests.
-        bits = "".join(f"{byte:08b}"[::-1] for byte in raw)
-        return [int(bit) for bit in bits[:n_bits]]
+        return np.unpackbits(np.frombuffer(raw, dtype=np.uint8), bitorder="little")[:n_bits].tolist()
     if encoding in COMPOSITE_POSITION_KEY:
         if not isinstance(value, dict):
             raise GenomeError(f"expected an object genome_repr, got {type(value).__name__}")

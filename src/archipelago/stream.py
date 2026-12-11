@@ -26,7 +26,7 @@ from .encoding.features import (
     FeatureStore,
     Metric,
     build_adapter,
-    encode,
+    encode_once,
     store_rows,
 )
 from .errors import ClusteringError, SchemaError, UnsupportedEncoding
@@ -76,6 +76,9 @@ from .stages.birch import StreamBirch
 from .stages.calibrate import neighbour_distance, pair_distance
 from .stages.denstream import StreamDenStream
 from .stages.lsh import StreamLSH
+
+# Distinct genomes whose features streaming keeps (~1-2 KiB each); the cache restarts empty when full.
+FEATURE_CACHE_SIZE = 20_000
 
 
 # Calibrated values are rounded so last-bit float differences between machines (BLAS builds)
@@ -129,6 +132,8 @@ class ClusterStream:
         self._elapsed = 0.0
         self._rows_seen = 0
         self._adapter: Adapter | None = None
+        # Features of recent text genomes, so a repeated genome is encoded once.
+        self._encoded: dict[tuple[str, str], tuple[np.ndarray, np.ndarray | None]] = {}
         self._encoding: str | None = None
         self._dimension: int | None = None
         self._t0: float | None = None
@@ -293,7 +298,9 @@ class ClusterStream:
         self._released.append(ev)
         self._span[ev.island_id] = max(self._span.get(ev.island_id, 0), ev.eval_index + 1)
         try:
-            encoded = encode(adapter, ev)
+            if len(self._encoded) >= FEATURE_CACHE_SIZE:
+                self._encoded.clear()
+            encoded = encode_once(adapter, ev, self._encoded)
         except DECODE_ERRORS:
             self._malformed.append(ev.individual_id)
             encoded = None
