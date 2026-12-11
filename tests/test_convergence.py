@@ -1,6 +1,6 @@
 from __future__ import annotations
 
-from archipelago.convergence import CONVERGENCE_SHARES, convergence
+from archipelago.analyses.convergence import CONVERGENCE_SHARES, convergence
 from archipelago.models import GenerationSummary, IslandEnd
 
 

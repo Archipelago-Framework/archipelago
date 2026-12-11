@@ -7,12 +7,12 @@ from typing import Any
 import pytest
 
 from archipelago import Config, Explainability, ExplainabilityAnalysisUnavailable, RunInfo, ShapleyAttribution, ShapleyGame
-from archipelago import explainability as explainability_mod
-from archipelago.explainability import finish
-from archipelago.explainability import rows as rows_mod
-from archipelago.explainability import shapley as shapley_mod
-from archipelago.explainability.rows import build_graph
-from archipelago.explainability.shapley import attribute_improvement, shapley_values
+from archipelago import analyses as explainability_mod
+from archipelago.analyses import ancestry as rows_mod
+from archipelago.analyses import attribution as shapley_mod
+from archipelago.analyses import finish
+from archipelago.analyses.ancestry import build_graph
+from archipelago.analyses.attribution import attribute_improvement, shapley_values
 from archipelago.records import Evaluation, RunMeta
 
 type Row = dict[str, Any]

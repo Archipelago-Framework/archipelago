@@ -4,8 +4,8 @@ import numpy as np
 from conftest import add_spec, apply_delta, assert_view_matches, new_view
 
 from archipelago.config import DRIFT_TOLERANCE, WEIGHT_TOLERANCE
-from archipelago.graph.delta import Sent, diff
-from archipelago.graph.state import GraphState, add_edges, add_migrations, columns, kill_labels, set_coords, to_graph
+from archipelago.search.delta import Sent, diff
+from archipelago.search.state import GraphState, add_edges, add_migrations, columns, kill_labels, set_coords, to_graph
 
 SPAN = {0: 50, 1: 50}
 

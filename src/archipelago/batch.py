@@ -7,22 +7,13 @@ from typing import Any
 
 import numpy as np
 
-from . import explainability
+from . import analyses
+from .analyses.convergence import convergence
+from .analyses.divergence import island_divergence
+from .analyses.optima import known_optimum
 from .config import Config
-from .convergence import convergence
 from .encoding.features import build_features
 from .errors import SchemaError
-from .explainability.optima import known_optimum
-from .graph.grouping import majority_labels
-from .graph.layout import fit, layout_info
-from .graph.state import (
-    GraphState,
-    add_edges,
-    add_migrations,
-    add_rows,
-    columns,
-    to_graph,
-)
 from .models import (
     ClusteringInfo,
     Counts,
@@ -36,8 +27,17 @@ from .models import (
     RunInfo,
 )
 from .records import Evaluation, parse_run
-from .separation import island_separation
-from .stages import run_stages
+from .search.grouping import majority_labels
+from .search.layout import fit, layout_info
+from .search.stages import run_stages
+from .search.state import (
+    GraphState,
+    add_edges,
+    add_migrations,
+    add_rows,
+    columns,
+    to_graph,
+)
 
 # How many malformed individual ids a warning names before it truncates.
 WARNING_ID_LIMIT = 5
@@ -192,7 +192,7 @@ def _cluster_run(
         run=run_info,
         layout=layout_info(projection),
         graph=graph,
-        separation=island_separation(
+        separation=island_divergence(
             features.matrix[usable],
             features.islands[usable],
             features.generations[usable],
@@ -218,7 +218,7 @@ def _cluster_run(
         island_bests=bests,
         run_best_island=run_best_island,
         convergence=convergence(list(run.meta.generation_summaries.values()), run.meta.maximising, list(run.meta.island_ends.values())),
-        explainability=explainability.finish(run_info, run.evaluations, run.meta, config, bests, run.meta.migrations),
+        explainability=analyses.finish(run_info, run.evaluations, run.meta, config, bests, run.meta.migrations),
         malformed_rows=len(malformed),
         warnings=warnings,
     )

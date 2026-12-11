@@ -8,8 +8,8 @@ import numpy as np
 from ...config import LAYOUT_BY_METRIC
 from ...encoding import genome
 from ...encoding.features import Adapter, Metric, RealVectorAdapter, build_adapter
-from ...graph.layout import fit
 from ...models import AttractorLayout
+from ...search.layout import fit
 from .locations import CONTINUOUS, Representative, expected_dimension
 
 

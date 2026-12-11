@@ -5,7 +5,7 @@ from collections.abc import Callable, Iterable, Mapping, Sequence
 from dataclasses import dataclass
 from typing import Literal
 
-from .models import Convergence, ConvergenceLevel, ConvergencePoint, GenerationSummary, IslandEnd
+from ..models import Convergence, ConvergenceLevel, ConvergencePoint, GenerationSummary, IslandEnd
 
 # The shares of the run's improvement whose crossing points are reported.
 CONVERGENCE_SHARES = (0.5, 0.9, 0.99, 0.999)

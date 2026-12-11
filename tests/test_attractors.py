@@ -5,9 +5,9 @@ import pytest
 from conftest import attractor_history, attractor_metadata
 
 from archipelago import AttractorConfig
-from archipelago.explainability.attractors.episodes import detect_episodes
-from archipelago.explainability.attractors.locations import assign_locations, with_location
-from archipelago.explainability.attractors.network import Network, build_network
+from archipelago.analyses.attractors.episodes import detect_episodes
+from archipelago.analyses.attractors.locations import assign_locations, with_location
+from archipelago.analyses.attractors.network import Network, build_network
 from archipelago.records import Evaluation, RunMeta
 
 

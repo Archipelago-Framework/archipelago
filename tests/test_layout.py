@@ -5,7 +5,7 @@ import pytest
 
 from archipelago.config import MDS_LANDMARKS
 from archipelago.encoding.features import Metric
-from archipelago.graph.layout import fit, transform
+from archipelago.search.layout import fit, transform
 
 
 def matrix(rows: int, columns: int, seed: int) -> np.ndarray:
@@ -59,7 +59,7 @@ def test_mds_equals_classical_mds_up_to_axis_sign() -> None:
 
 
 def test_method_override_selects_mds_for_l2_without_changing_the_default(monkeypatch: pytest.MonkeyPatch) -> None:
-    monkeypatch.setattr("archipelago.graph.layout.MDS_LANDMARKS", 12)
+    monkeypatch.setattr("archipelago.search.layout.MDS_LANDMARKS", 12)
     m = matrix(40, 6, seed=2)
     forced, coords = fit(m, Metric.L2, seed=7, method="mds")
     mds, expected = fit(m, Metric.JACCARD, seed=7)

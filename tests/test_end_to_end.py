@@ -213,7 +213,7 @@ def test_explainability_analysis_failures_are_independent(streaming: bool, funct
     def broken(*args, **kwargs):
         raise RuntimeError("test failure")
 
-    monkeypatch.setattr(f"archipelago.explainability.{function}", broken)
+    monkeypatch.setattr(f"archipelago.analyses.{function}", broken)
     run = make_run(per_island=12, islands=2)
     config = Config(birch=True, attractors={"min_stall_evaluations": 2})
     result = _attractor_result(run, config, streaming)
@@ -250,7 +250,7 @@ def test_attractors_distinguish_a_valid_empty_result_from_an_invalid_run(streami
 def test_attractor_resource_limits_return_unavailable_without_losing_other_results(
     streaming: bool, constant: str, boundary: int, message: str, monkeypatch: pytest.MonkeyPatch
 ) -> None:
-    monkeypatch.setattr(f"archipelago.explainability.attractors.{constant}", boundary)
+    monkeypatch.setattr(f"archipelago.analyses.attractors.{constant}", boundary)
 
     def run_with_improvements(size: int) -> SyntheticRun:
         run = make_run(per_island=size, islands=1)

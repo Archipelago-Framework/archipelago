@@ -16,7 +16,7 @@ from ..models import (
     LineageStep,
 )
 from ..records import Evaluation
-from .rows import Node
+from .ancestry import Node
 
 COLUMNS = 10  # generations the flows are sampled at, the best's own included
 MAX_COHORT = 500  # cohort shares kept per best, sampled evenly beyond that

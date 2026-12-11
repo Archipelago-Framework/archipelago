@@ -7,12 +7,12 @@ from pydantic import BaseModel
 from ..config import Config
 from ..models import Explainability, ExplainabilityAnalysisUnavailable, IslandBest, RunInfo
 from ..records import Evaluation, RunMeta
+from .ancestry import lineage_graph
 from .attractors import analyse_attractors
+from .attribution import attribute_improvement
 from .lineage import attribute_lineage
 from .migration_outcomes import build_migration_outcomes
 from .optima import build_lon
-from .rows import lineage_graph
-from .shapley import attribute_improvement
 
 
 def finish(

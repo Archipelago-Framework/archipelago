@@ -1,8 +1,8 @@
 from math import cos, dist, isclose, pi, sin
 from typing import Any
 
-from archipelago.explainability.migration_outcomes import build_migration_outcomes
-from archipelago.explainability.optima import build_lon
+from archipelago.analyses.migration_outcomes import build_migration_outcomes
+from archipelago.analyses.optima import build_lon
 from archipelago.models import ExplainabilityAnalysisUnavailable, LonAnalysis
 from archipelago.records import parse_run
 

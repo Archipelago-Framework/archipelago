@@ -4,7 +4,7 @@ import numpy as np
 import pytest
 from conftest import SpecRow, add_spec
 
-from archipelago.graph.state import GraphState, add_edges, add_migrations, add_rows, columns, kill_labels, to_graph
+from archipelago.search.state import GraphState, add_edges, add_migrations, add_rows, columns, kill_labels, to_graph
 
 # island, label, eval_index, fitness, genome hash. Nodes by first appearance of (island, label):
 # (0,0) -> 0, (0,1) -> 1, (1,0) -> 2, (1,2) -> 3.

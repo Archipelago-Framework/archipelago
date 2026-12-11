@@ -2,7 +2,7 @@ from __future__ import annotations
 
 import numpy as np
 
-from archipelago.separation import fourier_features, frequencies, island_separation, median_bandwidth
+from archipelago.analyses.divergence import fourier_features, frequencies, island_divergence, median_bandwidth
 
 
 def populations(seed: int, shifts: dict[int, np.ndarray], per_island: int = 200) -> tuple[np.ndarray, ...]:
@@ -19,7 +19,7 @@ def populations(seed: int, shifts: dict[int, np.ndarray], per_island: int = 200)
 def test_shifted_island_is_separated() -> None:
     zero = np.zeros(5)
     x, islands, generations, seq = populations(0, {0: zero, 1: zero, 2: zero + 1.5})
-    pairs = island_separation(x, islands, generations, seq, seed=0).pairs
+    pairs = island_divergence(x, islands, generations, seq, seed=0).pairs
     p = {(a, b): v for a, b, v in zip(pairs.a, pairs.b, pairs.p)}
     mmd2 = {(a, b): v for a, b, v in zip(pairs.a, pairs.b, pairs.mmd2)}
     assert p[(0, 2)] < 0.05 and p[(1, 2)] < 0.05

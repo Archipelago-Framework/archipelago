@@ -7,7 +7,10 @@ from typing import Any
 
 import numpy as np
 
-from . import explainability
+from . import analyses
+from .analyses.convergence import convergence
+from .analyses.divergence import island_divergence
+from .analyses.optima import known_optimum
 from .batch import clean_values, generation_history, island_bests, island_ends, migration_arrivals, migration_routes, row_warnings
 from .config import (
     CALIBRATION_SAMPLE_SIZE,
@@ -18,7 +21,6 @@ from .config import (
     WARMUP_ROWS,
     Config,
 )
-from .convergence import convergence
 from .encoding import genome as genome_mod
 from .encoding.features import (
     DECODE_ERRORS,
@@ -30,19 +32,6 @@ from .encoding.features import (
     store_rows,
 )
 from .errors import ClusteringError, SchemaError, UnsupportedEncoding
-from .explainability.optima import known_optimum
-from .graph.delta import Sent, diff
-from .graph.layout import Projection, fit, layout_info, transform
-from .graph.state import (
-    GraphState,
-    add_edges,
-    add_migrations,
-    add_rows,
-    columns,
-    kill_labels,
-    set_coords,
-    to_graph,
-)
 from .models import (
     ClusteringInfo,
     Counts,
@@ -71,11 +60,22 @@ from .records import (
     parse_row,
     run_meta,
 )
-from .separation import island_separation
-from .stages.birch import StreamBirch
-from .stages.calibrate import neighbour_distance, pair_distance
-from .stages.denstream import StreamDenStream
-from .stages.lsh import StreamLSH
+from .search.delta import Sent, diff
+from .search.layout import Projection, fit, layout_info, transform
+from .search.stages.birch import StreamBirch
+from .search.stages.calibrate import neighbour_distance, pair_distance
+from .search.stages.denstream import StreamDenStream
+from .search.stages.lsh import StreamLSH
+from .search.state import (
+    GraphState,
+    add_edges,
+    add_migrations,
+    add_rows,
+    columns,
+    kill_labels,
+    set_coords,
+    to_graph,
+)
 
 # Distinct genomes whose features streaming keeps (~1-2 KiB each); the cache restarts empty when full.
 FEATURE_CACHE_SIZE = 20_000
@@ -234,7 +234,7 @@ class ClusterStream:
             island_bests=bests,
             run_best_island=run_best_island,
             convergence=convergence(list(meta.generation_summaries.values()), run_info.maximising, list(meta.island_ends.values())),
-            explainability=explainability.finish(run_info, self._released, meta, self.config, bests, self._pairs),
+            explainability=analyses.finish(run_info, self._released, meta, self.config, bests, self._pairs),
             malformed_rows=len(self._malformed),
             warnings=self._warnings(),
         )
@@ -571,7 +571,7 @@ class ClusterStream:
     def _separation(self) -> Separation:
         evs = self._row_evaluations()
         matrix = self._store.rows if self._store is not None else np.zeros((0, 0))
-        return island_separation(
+        return island_divergence(
             matrix,
             np.array([ev.island_id for ev in evs], dtype=np.int64),
             np.array([ev.generation for ev in evs], dtype=np.int64),

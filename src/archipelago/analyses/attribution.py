@@ -2,9 +2,9 @@ import random
 from collections.abc import Callable, Sequence
 from math import comb, log10, sqrt
 
-from ..convergence import log_scale
 from ..models import LineageCoverage, Player, RunInfo, ShapleyAttribution, ShapleyCoalition, ShapleyGame, ShapleyPlayer, ShapleyStep
-from .rows import Node, ancestry_masks
+from .ancestry import Node, ancestry_masks
+from .convergence import log_scale
 
 MAX_SAMPLING_WORK = 50_000_000  # candidate checks per sampled game, a few seconds at most
 EXACT_MAX_PLAYERS = 10  # larger games are sampled; exact cost grows as 2^n * n

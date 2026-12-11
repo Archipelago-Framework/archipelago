@@ -4,7 +4,7 @@ from typing import Any
 import pytest
 
 from archipelago import BestLineage, ClusterStream, ExplainabilityAnalysisUnavailable, LineageAttribution, Result, cluster_run
-from archipelago.explainability.lineage import lineage_moments
+from archipelago.analyses.lineage import lineage_moments
 from archipelago.records import Evaluation
 
 CONFIG = {"birch": True}

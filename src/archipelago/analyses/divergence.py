@@ -5,7 +5,7 @@ from itertools import combinations
 import numpy as np
 from scipy.sparse import csr_matrix
 
-from .models import (
+from ..models import (
     Separation,
     SeparationPairs,
     SeparationWindowPairs,
@@ -107,7 +107,7 @@ def swap_test(sums_a: np.ndarray, counts_a: np.ndarray, sums_b: np.ndarray, coun
 # A window's typical distance and its (island a, island b, mmd2) pairs, at the window's own scale; None with fewer than two islands.
 # The window has its own seed, so it doesn't depend on the windows before it.
 # Rows are put in (island, seq) order first, so batch and streaming give the same answer.
-def window_separation(
+def window_divergence(
     x: np.ndarray, islands: np.ndarray, seq: np.ndarray, seed: int, window: int
 ) -> tuple[float, list[tuple[int, int, float]]] | None:
     order = np.lexsort((seq, islands))
@@ -126,7 +126,7 @@ def window_separation(
 # MMD between islands for one run: every pair over the whole run with a generation-swap p-value,
 # and every pair per window of generations at that window's own scale (one whole-run scale is set
 # by the wide early search and makes a contracted late population look the same everywhere).
-def island_separation(x: np.ndarray, islands: np.ndarray, generations: np.ndarray, seq: np.ndarray, seed: int) -> Separation:
+def island_divergence(x: np.ndarray, islands: np.ndarray, generations: np.ndarray, seq: np.ndarray, seed: int) -> Separation:
     order = np.lexsort((seq, islands))
     x, islands, generations, seq = x[order], islands[order], generations[order], seq[order]
     keys = sorted(int(i) for i in np.unique(islands))
@@ -153,7 +153,7 @@ def island_separation(x: np.ndarray, islands: np.ndarray, generations: np.ndarra
         window_of = generations // WINDOW_GENERATIONS
         for window in np.unique(window_of).tolist():
             rows = window_of == window
-            found = window_separation(x[rows], islands[rows], seq[rows], seed, window)
+            found = window_divergence(x[rows], islands[rows], seq[rows], seed, window)
             if found is None:
                 continue
             index = len(windows["from_generation"])

@@ -4,9 +4,9 @@ import numpy as np
 import pytest
 from conftest import attractor_history, match_attractor_locations
 
+from archipelago.analyses.attractors import layout
 from archipelago.encoding.features import Metric
-from archipelago.explainability.attractors import layout
-from archipelago.graph.layout import fit
+from archipelago.search.layout import fit
 
 
 def _representatives(encoding, genomes, params):

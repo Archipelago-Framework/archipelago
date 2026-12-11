@@ -4,15 +4,15 @@ from typing import Any
 
 import numpy as np
 
-from ..config import (
+from ...config import (
     CALIBRATION_SAMPLE_SIZE,
     HAMMING_BIT_MULTIPLIER,
     LSH_WIDTH_PERCENTILE,
     NUM_PERM,
     Config,
 )
-from ..encoding.features import FeatureSet, Metric
-from ..encoding.hashing import MinHasher
+from ...encoding.features import FeatureSet, Metric
+from ...encoding.hashing import MinHasher
 from .calibrate import pair_distance
 
 
