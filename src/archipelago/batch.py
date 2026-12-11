@@ -12,6 +12,7 @@ from .config import Config
 from .convergence import convergence
 from .encoding.features import build_features
 from .errors import SchemaError
+from .explainability.optima import known_optimum
 from .graph.grouping import majority_labels
 from .graph.layout import fit, layout_info
 from .graph.state import (
@@ -187,6 +188,7 @@ def _cluster_run(
         maximising=run.meta.maximising,
         budget_per_island=run.meta.budget_per_island,
         stagnation_generations=run.meta.stagnation_generations,
+        known_optimum=known_optimum(run.meta),
     )
     result = Result(
         run=run_info,
@@ -218,7 +220,7 @@ def _cluster_run(
         island_bests=bests,
         run_best_island=run_best_island,
         convergence=convergence(list(run.meta.generation_summaries.values()), run.meta.maximising, list(run.meta.island_ends.values())),
-        explainability=explainability.finish(analyses, run_info, run.evaluations, run.meta, config, bests),
+        explainability=explainability.finish(analyses, run_info, run.evaluations, run.meta, config, bests, run.meta.migrations),
         malformed_rows=len(malformed),
         warnings=warnings,
     )

@@ -1,11 +1,11 @@
 [project]
 name = "archipelago"
-version = "0.3.0"
+version = "0.4.0"
 description = "Clustering and Analysis Engine for Archipelago: explainability platform for island-model distributed Evolutionary Algorithms"
 readme = "README.md"
 license = "MIT"
 requires-python = ">=3.12"
-dependencies = ["numpy>=2.0", "scikit-learn>=1.5", "pydantic>=2.8"]
+dependencies = ["numpy>=2.0", "scikit-learn>=1.5", "pydantic>=2.8", "scipy>=1.10"]
 
 [project.urls]
 Repository = "https://github.com/FYP-Archipelago/archipelago"

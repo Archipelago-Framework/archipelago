@@ -28,6 +28,27 @@ class Evaluation(NamedTuple):
     genome_repr_mode: str
     # What produced the individual, e.g. migration_arrival; None when the record leaves it out.
     operator: str | None = None
+    gp_exact_constants: object = None
+
+
+@dataclass(frozen=True)
+class MigrationCheckpoint:
+    transfer_id: str
+    generation: int
+    source_island: int
+    target_island: int
+    pre_best_id: str | None
+
+
+def pre_receipt_leader(receipt: MigrationCheckpoint, arrival: Evaluation | None, rows: Mapping[str, Evaluation]) -> Evaluation | None:
+    if arrival is None or arrival.island_id != receipt.target_island or arrival.generation != receipt.generation:
+        return None
+    before = rows.get(receipt.pre_best_id) if receipt.pre_best_id else None
+    if before is not None and (
+        before.island_id == receipt.target_island and before.eval_index < arrival.eval_index and before.generation <= receipt.generation
+    ):
+        return before
+    return None
 
 
 @dataclass(frozen=True)
@@ -57,6 +78,17 @@ class RunMeta:
     objective_direction_recorded: bool = False
     # The first island_start's algorithm_params per island.
     island_algorithm_params: dict[int, dict[str, Any]] = field(default_factory=dict)
+    reference_benchmark_params: dict[str, Any] | None = None
+    reference_algorithm_params: dict[str, Any] = field(default_factory=dict)
+    landscape: dict[str, Any] = field(default_factory=dict)
+    known_optimum: float | None = None
+    instance: str | None = None
+    migration_ids: dict[str, str] = field(default_factory=dict)
+    generation_leaders: dict[tuple[int, int], tuple[str, float]] = field(default_factory=dict)
+    migration_checkpoints: dict[str, MigrationCheckpoint] = field(default_factory=dict)
+    leader_migrant_ancestors: dict[tuple[int, int], frozenset[str]] = field(default_factory=dict)
+    migration_interval: int | None = None
+    copy_migrants: bool | None = None
 
 
 @dataclass(frozen=True)
@@ -127,6 +159,7 @@ def parse_row(row: Mapping[str, Any], index: int) -> Evaluation:
         genome_repr=_field(row, index, "genome_repr", _genome_repr),
         genome_repr_mode=_field(row, index, "genome_repr_mode", _str),
         operator=operator if isinstance(operator, str) else None,
+        gp_exact_constants=row.get("gp_exact_constants"),
     )
 
 
@@ -156,6 +189,10 @@ class EventLog:
     ended_islands: set[int] = field(default_factory=set)
     maximising: bool | None = None
     migrations: list[tuple[str, str]] = field(default_factory=list)
+    migration_ids: dict[str, str] = field(default_factory=dict)
+    generation_leaders: dict[tuple[int, int], tuple[str, float]] = field(default_factory=dict)
+    migration_checkpoints: dict[str, MigrationCheckpoint] = field(default_factory=dict)
+    leader_migrant_ancestors: dict[tuple[int, int], frozenset[str]] = field(default_factory=dict)
     route_migrants: dict[tuple[int, int], int] = field(default_factory=dict)
     arrivals: list[tuple[int, int, int, int, int]] = field(default_factory=list)
     generation_summaries: dict[tuple[int, int], GenerationSummary] = field(default_factory=dict)
@@ -171,8 +208,26 @@ def migration_pairs(event: Mapping[str, Any]) -> list[tuple[str, str]]:
 
 # Adds a migration_arrive event's migrants to its route, and records when they arrived
 def count_migrants(log: EventLog, event: Mapping[str, Any]) -> None:
+    transfer = event.get("migration_id")
+    if isinstance(transfer, str):
+        for _, arrived in migration_pairs(event):
+            log.migration_ids[arrived] = transfer
     source, destination = event.get("source_island"), event.get("dest_island")
-    migrants = len(event.get("arrived_individual_ids") or ())
+    arrivals = event.get("arrived_individual_ids") or ()
+    migrants = len(arrivals)
+    generation = event.get("dest_generation")
+    if (
+        isinstance(transfer, str)
+        and type(source) is int
+        and type(destination) is int
+        and type(generation) is int
+        and min(source, destination, generation) >= 0
+    ):
+        before = event.get("pre_migration_best_individual_id")
+        checkpoint = MigrationCheckpoint(transfer, generation, source, destination, before if isinstance(before, str) else None)
+        for arrival in arrivals:
+            if isinstance(arrival, str):
+                log.migration_checkpoints.setdefault(arrival, checkpoint)
     if isinstance(source, int) and isinstance(destination, int) and migrants:
         log.route_migrants[(source, destination)] = log.route_migrants.get((source, destination), 0) + migrants
         generation, sent = event.get("dest_generation"), event.get("source_generation")
@@ -189,9 +244,16 @@ def record_generation(log: EventLog, event: Mapping[str, Any]) -> None:
     fields = {key: event[key] for key in GenerationSummary.model_fields if key in event}
     finite = {key: None if isinstance(value, float) and not isfinite(value) else value for key, value in fields.items()}
     try:
-        log.generation_summaries[(island, generation)] = GenerationSummary(**finite)
+        summary = GenerationSummary.model_validate(finite)
     except ValidationError:
         return
+    log.generation_summaries[(island, generation)] = summary
+    best = event.get("best_individual_id")
+    if isinstance(best, str) and best and summary.best_fitness is not None:
+        log.generation_leaders[(island, generation)] = best, summary.best_fitness
+        ancestors = event.get("best_migrant_ancestor_ids")
+        if isinstance(ancestors, list) and all(isinstance(token, str) and token for token in ancestors):
+            log.leader_migrant_ancestors[(island, generation)] = frozenset(ancestors)
 
 
 # Keeps the first island_end per island, with only IslandEnd's fields.
@@ -238,6 +300,8 @@ def run_meta(log: EventLog) -> RunMeta:
         raise SchemaError("no run_start event")
     datasets = start.get("datasets") or {}
     migration = start.get("migration") or {}
+    config = start.get("config") or {}
+    landscape = datasets.get("landscape")
     maximising = log.maximising if log.maximising is not None else datasets.get("maximising")
     return RunMeta(
         run_id=str(_require(start, "run_id")),
@@ -248,6 +312,17 @@ def run_meta(log: EventLog) -> RunMeta:
         budget_per_island=_optional_int(start.get("evaluation_budget_per_island")),
         genome_encoding=log.first_island.get("genome_encoding") if log.first_island else None,
         benchmark_params=dict((log.first_island or {}).get("benchmark_params") or {}),
+        reference_benchmark_params=config.get("benchmark_params") if isinstance(config.get("benchmark_params"), dict) else None,
+        reference_algorithm_params=config.get("algorithm_params") if isinstance(config.get("algorithm_params"), dict) else {},
+        landscape=landscape if isinstance(landscape, dict) else {},
+        known_optimum=datasets.get("known_optimum"),
+        instance=datasets.get("instance_sha256"),
+        migration_ids=dict(log.migration_ids),
+        generation_leaders=dict(log.generation_leaders),
+        migration_checkpoints=dict(log.migration_checkpoints),
+        leader_migrant_ancestors=dict(log.leader_migrant_ancestors),
+        migration_interval=migration.get("interval") if type(migration.get("interval")) is int else None,
+        copy_migrants=migration.get("copy_migrants") if type(migration.get("copy_migrants")) is bool else None,
         clock_offsets=dict(log.clock_offsets),
         started_islands=tuple(log.started_islands),
         migrations=tuple(log.migrations),

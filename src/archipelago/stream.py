@@ -30,6 +30,7 @@ from .encoding.features import (
     store_rows,
 )
 from .errors import ClusteringError, SchemaError, UnsupportedEncoding
+from .explainability.optima import known_optimum
 from .graph.delta import Sent, diff
 from .graph.layout import Projection, fit, layout_info, transform
 from .graph.state import (
@@ -214,6 +215,7 @@ class ClusterStream:
             maximising=self._maximising if self._warmed else meta.maximising,
             budget_per_island=meta.budget_per_island,
             stagnation_generations=meta.stagnation_generations,
+            known_optimum=known_optimum(meta),
         )
         return Result(
             run=run_info,
@@ -228,7 +230,7 @@ class ClusterStream:
             island_bests=bests,
             run_best_island=run_best_island,
             convergence=convergence(list(meta.generation_summaries.values()), run_info.maximising, list(meta.island_ends.values())),
-            explainability=explainability.finish(self._analyses, run_info, self._released, meta, self.config, bests),
+            explainability=explainability.finish(self._analyses, run_info, self._released, meta, self.config, bests, self._pairs),
             malformed_rows=len(self._malformed),
             warnings=self._warnings(),
         )
