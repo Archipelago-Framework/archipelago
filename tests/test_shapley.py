@@ -8,11 +8,12 @@ import pytest
 
 from archipelago import Config, Explainability, ExplainabilityAnalysisUnavailable, RunInfo, ShapleyAttribution, ShapleyGame
 from archipelago import explainability as explainability_mod
-from archipelago.explainability import Analyses, add, finish
+from archipelago.explainability import finish
+from archipelago.explainability import rows as rows_mod
 from archipelago.explainability import shapley as shapley_mod
-from archipelago.explainability.rows import lineage_row
+from archipelago.explainability.rows import build_graph
 from archipelago.explainability.shapley import attribute_improvement, shapley_values
-from archipelago.records import RunMeta
+from archipelago.records import Evaluation, RunMeta
 
 type Row = dict[str, Any]
 
@@ -25,15 +26,30 @@ def run_info(maximising: bool = False) -> RunInfo:
     return RunInfo(run_id="run-test", algorithm="ga", benchmark="sphere", migration_topology="ring", islands=[], maximising=maximising)
 
 
-def shapley(analyses: Analyses, maximising: bool = False) -> ShapleyAttribution | ExplainabilityAnalysisUnavailable:
-    meta = RunMeta(run_id="run-test", algorithm="ga", benchmark="sphere", migration_topology="ring", maximising=maximising, genome_encoding=None)
-    return finish(analyses, run_info(maximising), [], meta, Config(birch=True), [], []).shapley
+# The lineage fields of a row as an evaluation; the genome fields are placeholders the analysis never reads.
+def evaluation(row: Row) -> Evaluation:
+    return Evaluation(
+        island_id=row["island_id"],
+        eval_index=0,
+        generation=0,
+        seq=0,
+        t_wall=0.0,
+        individual_id=row["individual_id"],
+        parent_ids=tuple(row["parent_ids"]),
+        fitness=float(row["fitness"]),
+        genome_encoding="real_vector",
+        genome_hash=row["individual_id"],
+        genome_repr=[0.0],
+        genome_repr_mode="full",
+        operator=row.get("operator"),
+        origin_island=row.get("origin_island"),
+        origin_individual_id=row.get("origin_individual_id"),
+    )
 
 
 def analyse(rows: list[Row], maximising: bool = False) -> ShapleyAttribution | ExplainabilityAnalysisUnavailable:
-    analyses = Analyses()
-    add(analyses, rows)
-    return shapley(analyses, maximising)
+    meta = RunMeta(run_id="run-test", algorithm="ga", benchmark="sphere", migration_topology="ring", maximising=maximising, genome_encoding=None)
+    return finish(run_info(maximising), [evaluation(r) for r in rows], meta, Config(birch=True), [], []).shapley
 
 
 def unavailable(rows: list[Row], maximising: bool = False) -> str:
@@ -43,7 +59,7 @@ def unavailable(rows: list[Row], maximising: bool = False) -> str:
 
 
 def attribute(rows: list[Row], maximising: bool = False) -> ShapleyAttribution:
-    return attribute_improvement([lineage_row(r) for r in rows], run_info(maximising))
+    return attribute_improvement(build_graph([evaluation(r) for r in rows]), run_info(maximising))
 
 
 def values(game: ShapleyGame) -> list[float]:
@@ -57,13 +73,10 @@ def test_parent_ids_produce_complementary_credit_without_genomes() -> None:
         row("m", 1, 80, ["a"], "migration_arrival", origin_island=0, origin_individual_id="a"),
         row("w", 1, 1, ["b", "m"]),
     ]
-    analyses = Analyses()
-    add(analyses, rows)
-    result = shapley(analyses)
+    result = analyse(rows)
     assert isinstance(result, ShapleyAttribution)
     assert values(result.islands) == [1, 1]
     assert [player.player for player in result.routes.players] == [(0, 1)]
-    assert "genome" not in repr(analyses.rows)
     assert "genome" not in result.model_dump_json()
 
 
@@ -79,14 +92,12 @@ def test_ready_and_unavailable_results_round_trip_through_json() -> None:
         assert Explainability.model_validate_json(explainability.model_dump_json()) == explainability
 
 
-def test_chunking_and_original_input_mutation_do_not_change_lineage() -> None:
-    initial = row("a", 0, 100, operator="init")
+def test_original_input_mutation_does_not_change_lineage() -> None:
     child = row("b", 0, 1, ["a"])
-    analyses = Analyses()
-    add(analyses, [initial])
-    add(analyses, [child])
+    evaluations = [evaluation(row("a", 0, 100, operator="init")), evaluation(child)]
     child["parent_ids"].append("not-recorded")
-    result = shapley(analyses)
+    meta = RunMeta(run_id="run-test", algorithm="ga", benchmark="sphere", migration_topology="ring", maximising=False, genome_encoding=None)
+    result = finish(run_info(), evaluations, meta, Config(birch=True), [], []).shapley
     assert isinstance(result, ShapleyAttribution)
     assert result.islands.full_value == 2
 
@@ -96,7 +107,7 @@ def test_missing_operator_does_not_invent_initial_population() -> None:
 
 
 def test_row_limit_is_unavailable(monkeypatch: pytest.MonkeyPatch) -> None:
-    monkeypatch.setattr(shapley_mod, "MAX_ROWS", 3)
+    monkeypatch.setattr(rows_mod, "MAX_ROWS", 3)
     assert "3" in unavailable([row(str(i), 0, 10, operator="init") for i in range(4)])
 
 

@@ -4,9 +4,8 @@ from math import comb, log10, sqrt
 
 from ..convergence import log_scale
 from ..models import LineageCoverage, Player, RunInfo, ShapleyAttribution, ShapleyCoalition, ShapleyGame, ShapleyPlayer, ShapleyStep
-from .rows import LineageRow, ancestry_masks, build_graph
+from .rows import Node, ancestry_masks
 
-MAX_ROWS = 300_000  # bounds analysis time
 MAX_SAMPLING_WORK = 50_000_000  # candidate checks per sampled game, a few seconds at most
 EXACT_MAX_PLAYERS = 10  # larger games are sampled; exact cost grows as 2^n * n
 SAMPLES = 1024  # player orders sampled per larger game
@@ -15,10 +14,7 @@ EXAMPLES = 6  # example player orders kept for the UI
 
 # Splits the run's improvement over its best founder between islands, and separately between migration routes.
 # An individual's gain counts towards a group only if every island (or route) in its ancestry is in the group.
-def attribute_improvement(rows: Sequence[LineageRow], run: RunInfo) -> ShapleyAttribution:
-    if not rows or len(rows) > MAX_ROWS:
-        raise ValueError(f"Expected between 1 and {MAX_ROWS:,} evaluation records.")
-    nodes = build_graph(rows)
+def attribute_improvement(nodes: dict[str, Node], run: RunInfo) -> ShapleyAttribution:
     best = max if run.maximising else min
     founders = [node.fitness for node in nodes.values() if node.founder]
     if not founders:

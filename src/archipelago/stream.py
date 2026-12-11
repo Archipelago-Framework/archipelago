@@ -139,7 +139,6 @@ class ClusterStream:
         self._t0: float | None = None
         self._last_clock = 0.0
         self._maximising = False
-        self._analyses = explainability.Analyses()
 
         # Every released row, in release order, and where it ended up.
         self._released: list[Evaluation] = []
@@ -235,7 +234,7 @@ class ClusterStream:
             island_bests=bests,
             run_best_island=run_best_island,
             convergence=convergence(list(meta.generation_summaries.values()), run_info.maximising, list(meta.island_ends.values())),
-            explainability=explainability.finish(self._analyses, run_info, self._released, meta, self.config, bests, self._pairs),
+            explainability=explainability.finish(run_info, self._released, meta, self.config, bests, self._pairs),
             malformed_rows=len(self._malformed),
             warnings=self._warnings(),
         )
@@ -257,15 +256,10 @@ class ClusterStream:
                 )
             else:
                 apply_event(self._log, event)
-        # Only a row's first delivery reaches the analyses, as enqueue drops redelivered rows.
-        fresh_rows = []
         for row in rows:
             ev = parse_row(row, self._rows_seen)
             self._rows_seen += 1
-            if (ev.island_id, ev.seq) not in self._order.seen_rows:
-                fresh_rows.append(row)
             enqueue(self._order, Item(seq=ev.seq, island=ev.island_id, t_wall=ev.t_wall, row=ev))
-        explainability.add(self._analyses, fresh_rows)
 
     def _take(self, items: list[Item]) -> None:
         for item in items:

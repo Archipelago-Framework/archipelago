@@ -1,33 +1,11 @@
 from collections import defaultdict, deque
-from collections.abc import Mapping, Sequence
+from collections.abc import Sequence
 from dataclasses import dataclass, field
 from math import isfinite
-from typing import Any, NamedTuple
 
+from ..records import Evaluation
 
-# The fields of an evaluation row that lineage needs. Genomes aren't required.
-class LineageRow(NamedTuple):
-    individual_id: str
-    island_id: int
-    fitness: float
-    parent_ids: tuple[str, ...]
-    operator: str | None
-    origin_island: int | None
-    origin_individual_id: str | None
-    generation: int | None = None
-
-
-def lineage_row(row: Mapping[str, Any]) -> LineageRow:
-    return LineageRow(
-        row["individual_id"],
-        row["island_id"],
-        float(row["fitness"]),
-        tuple(row["parent_ids"]),
-        row.get("operator"),
-        row.get("origin_island"),
-        row.get("origin_individual_id"),
-        int(row["generation"]) if row.get("generation") is not None else None,
-    )
+MAX_ROWS = 300_000  # bounds analysis time
 
 
 @dataclass
@@ -42,9 +20,15 @@ class Node:
     complete: bool = True
 
 
+def lineage_graph(rows: Sequence[Evaluation]) -> dict[str, Node]:
+    if not rows or len(rows) > MAX_ROWS:
+        raise ValueError(f"Expected between 1 and {MAX_ROWS:,} evaluation records.")
+    return build_graph(rows)
+
+
 # Links every individual to its logged parents; a migrant's parent is its origin copy on the source island.
 # Only an init row without parents is a founder, and any other row without a resolvable parent is incomplete.
-def build_graph(rows: Sequence[LineageRow]) -> dict[str, Node]:
+def build_graph(rows: Sequence[Evaluation]) -> dict[str, Node]:
     nodes: dict[str, Node] = {}
     for row in rows:
         if row.individual_id in nodes:

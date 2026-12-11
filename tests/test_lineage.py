@@ -5,7 +5,7 @@ import pytest
 
 from archipelago import BestLineage, ClusterStream, ExplainabilityAnalysisUnavailable, LineageAttribution, Result, cluster_run
 from archipelago.explainability.lineage import lineage_moments
-from archipelago.explainability.rows import LineageRow
+from archipelago.records import Evaluation
 
 CONFIG = {"birch": True}
 
@@ -117,8 +117,8 @@ def test_unresolved_ancestry_only_affects_the_bests_descending_from_it(origin: s
 
 
 def test_marks_the_largest_improvements_whichever_way_the_run_optimises() -> None:
-    def step(fitness: float, operator: str = "crossover") -> LineageRow:
-        return LineageRow("x", 0, fitness, (), operator, None, None, 0)
+    def step(fitness: float, operator: str = "crossover") -> Evaluation:
+        return Evaluation(0, 0, 0, 0, 0.0, "x", (), fitness, "real_vector", "x", [0.0], "full", operator)
 
     # Falls of 40, 5, 35 and 2, then a migrant, then the best; the fall of 2 is the smallest of four improvements.
     line = [step(100, "init"), step(60), step(55), step(20), step(18), step(18, "migration_arrival"), step(10)]

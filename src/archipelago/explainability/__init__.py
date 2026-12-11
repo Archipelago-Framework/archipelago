@@ -1,7 +1,6 @@
 import json
-from collections.abc import Callable, Mapping, Sequence
-from dataclasses import dataclass, field
-from typing import Any
+from collections.abc import Callable, Sequence
+from functools import cache
 
 from pydantic import BaseModel
 
@@ -12,21 +11,11 @@ from .attractors import analyse_attractors
 from .lineage import attribute_lineage
 from .migration_outcomes import build_migration_outcomes
 from .optima import build_lon
-from .rows import LineageRow, lineage_row
+from .rows import lineage_graph
 from .shapley import attribute_improvement
 
 
-@dataclass
-class Analyses:
-    rows: list[LineageRow] = field(default_factory=list)
-
-
-def add(analyses: Analyses, rows: Sequence[Mapping[str, Any]]) -> None:
-    analyses.rows.extend(lineage_row(row) for row in rows)
-
-
 def finish(
-    analyses: Analyses,
     run: RunInfo,
     evaluations: Sequence[Evaluation],
     meta: RunMeta,
@@ -34,10 +23,12 @@ def finish(
     bests: Sequence[IslandBest],
     pairs: Sequence[tuple[str, str]],
 ) -> Explainability:
+    # Shapley and lineage start from the same parent graph, built once; an error building it makes both unavailable.
+    graph = cache(lambda: lineage_graph(evaluations))
     return Explainability(
-        shapley=_result("Shapley analysis", lambda: attribute_improvement(analyses.rows, run)),
+        shapley=_result("Shapley analysis", lambda: attribute_improvement(graph(), run)),
         attractors=_result("Attractor analysis", lambda: analyse_attractors(evaluations, meta, config)),
-        lineage=_result("Lineage analysis", lambda: attribute_lineage(analyses.rows, bests, meta.island_algorithm_params, run.maximising)),
+        lineage=_result("Lineage analysis", lambda: attribute_lineage(evaluations, graph(), bests, meta.island_algorithm_params, run.maximising)),
         lon=_result("LON analysis", lambda: build_lon(meta, evaluations, pairs)),
         migration_outcomes=_result("Migration outcomes", lambda: build_migration_outcomes(meta, evaluations, pairs)),
     )

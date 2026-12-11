@@ -124,8 +124,6 @@ def _cluster_run(
     run = parse_run(evaluations, events)
     if run.meta.genome_encoding is None:
         raise SchemaError("no island_start events and no evaluations: the genome encoding is unknown")
-    analyses = explainability.Analyses()
-    explainability.add(analyses, evaluations)
 
     features, malformed = build_features(run, config.seed)
     total = len(run.evaluations)
@@ -220,7 +218,7 @@ def _cluster_run(
         island_bests=bests,
         run_best_island=run_best_island,
         convergence=convergence(list(run.meta.generation_summaries.values()), run.meta.maximising, list(run.meta.island_ends.values())),
-        explainability=explainability.finish(analyses, run_info, run.evaluations, run.meta, config, bests, run.meta.migrations),
+        explainability=explainability.finish(run_info, run.evaluations, run.meta, config, bests, run.meta.migrations),
         malformed_rows=len(malformed),
         warnings=warnings,
     )

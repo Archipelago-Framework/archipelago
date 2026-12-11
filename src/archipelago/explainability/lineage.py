@@ -15,9 +15,9 @@ from ..models import (
     LineageShare,
     LineageStep,
 )
-from .rows import LineageRow, Node, build_graph
+from ..records import Evaluation
+from .rows import Node
 
-MAX_ROWS = 300_000  # bounds analysis time
 COLUMNS = 10  # generations the flows are sampled at, the best's own included
 MAX_COHORT = 500  # cohort shares kept per best, sampled evenly beyond that
 
@@ -30,7 +30,7 @@ type Mix = dict[int, float]
 # How much of an individual each parent passed on, from the pedigree alone, or None when a parent can't be resolved.
 # A migrant is all its origin, a DE trial is 1 - cr its target and cr its donor's contributors, and a PSO move is all the particle that moved.
 # Any other operator splits evenly between its parents.
-def parent_links(row: LineageRow, node: Node, params: Mapping[str, Any]) -> Links | None:
+def parent_links(row: Evaluation, node: Node, params: Mapping[str, Any]) -> Links | None:
     if not node.complete:
         return None
     if node.founder:
@@ -50,7 +50,7 @@ def parent_links(row: LineageRow, node: Node, params: Mapping[str, Any]) -> Link
 
 
 # Every individual whose whole ancestry resolves, parents before children; parent cycles never become ready.
-def pedigree(rows: Sequence[LineageRow], nodes: Mapping[str, Node], params: Mapping[int, Mapping[str, Any]]) -> tuple[dict[str, Links], list[str]]:
+def pedigree(rows: Sequence[Evaluation], nodes: Mapping[str, Node], params: Mapping[int, Mapping[str, Any]]) -> tuple[dict[str, Links], list[str]]:
     links = {}
     for row in rows:
         resolved = parent_links(row, nodes[row.individual_id], params.get(row.island_id, {}))
@@ -75,7 +75,7 @@ def pedigree(rows: Sequence[LineageRow], nodes: Mapping[str, Node], params: Mapp
     return links, order
 
 
-def founder_mixes(order: Sequence[str], links: Mapping[str, Links], rows: Mapping[str, LineageRow]) -> dict[str, Mix]:
+def founder_mixes(order: Sequence[str], links: Mapping[str, Links], rows: Mapping[str, Evaluation]) -> dict[str, Mix]:
     mixes: dict[str, Mix] = {}
     for node_id in order:
         if not links[node_id]:
@@ -95,12 +95,10 @@ def sample_columns(generation: int) -> list[int]:
 
 
 def attribute_lineage(
-    rows: Sequence[LineageRow], bests: Sequence[IslandBest], params: Mapping[int, Mapping[str, Any]], maximising: bool
+    rows: Sequence[Evaluation], nodes: Mapping[str, Node], bests: Sequence[IslandBest], params: Mapping[int, Mapping[str, Any]], maximising: bool
 ) -> LineageAttribution:
-    if not rows or len(rows) > MAX_ROWS:
-        raise ValueError(f"Expected between 1 and {MAX_ROWS:,} evaluation records.")
     by_id = {row.individual_id: row for row in rows}
-    links, order = pedigree(rows, build_graph(rows), params)
+    links, order = pedigree(rows, nodes, params)
     mixes = founder_mixes(order, links, by_id)
     position = {node_id: i for i, node_id in enumerate(order)}
     cohorts: dict[tuple[int, int | None], list[str]] = defaultdict(list)
@@ -120,8 +118,8 @@ def attribute_lineage(
 
 
 def trace_best(
-    best: LineageRow,
-    rows: Mapping[str, LineageRow],
+    best: Evaluation,
+    rows: Mapping[str, Evaluation],
     links: Mapping[str, Links],
     position: Mapping[str, int],
     mixes: Mapping[str, Mix],
@@ -135,10 +133,7 @@ def trace_best(
             if parent not in ancestry:
                 ancestry.add(parent)
                 pending.append(parent)
-    if any(rows[node_id].generation is None for node_id in ancestry):
-        raise ValueError("an evaluation in the best's ancestry has no generation.")
-
-    columns = sample_columns(best.generation or 0)
+    columns = sample_columns(best.generation)
     last = len(columns) - 1
     # Each node's share of the best, split by (island at the next column not yet filled, that column's index).
     states: dict[str, dict[tuple[int, int], float]] = {best.individual_id: {(best.island_id, last): 1.0}}
@@ -160,7 +155,6 @@ def trace_best(
 
     for node_id in sorted(ancestry, key=position.__getitem__, reverse=True):
         row = rows[node_id]
-        assert row.generation is not None
         held = states.pop(node_id)
         carried[node_id] = fsum(held.values())
         migration_count += row.operator == "migration_arrival"
@@ -170,7 +164,6 @@ def trace_best(
         for parent, weight in links[node_id]:
             island = rows[parent].island_id
             generation = rows[parent].generation
-            assert generation is not None
             target = states.setdefault(parent, {})
             for state, share in held.items():
                 settle(target, island, bisect_left(columns, generation), mixes[parent], state, share * weight)
@@ -203,7 +196,7 @@ def trace_best(
             LineageStep(
                 individual_id=node_id,
                 island_id=rows[node_id].island_id,
-                generation=rows[node_id].generation or 0,
+                generation=rows[node_id].generation,
                 fitness=rows[node_id].fitness,
                 operator=rows[node_id].operator,
                 share=carried[node_id],
@@ -216,7 +209,7 @@ def trace_best(
 
 
 # What the parents of `node_id` other than its parent on the dominant lineage passed on of the best, by their island.
-def other_parents(node_id: str, chosen: str | None, links: Mapping[str, Links], rows: Mapping[str, LineageRow], share: float) -> list[LineageShare]:
+def other_parents(node_id: str, chosen: str | None, links: Mapping[str, Links], rows: Mapping[str, Evaluation], share: float) -> list[LineageShare]:
     by_island: dict[int, float] = defaultdict(float)
     for parent, weight in links[node_id]:
         if parent != chosen:
@@ -225,7 +218,7 @@ def other_parents(node_id: str, chosen: str | None, links: Mapping[str, Links], 
 
 
 # Improvements are measured in the run's direction, so higher is better when maximising.
-def lineage_moments(steps: Sequence[LineageRow], maximising: bool) -> list[list[LineageMoment]]:
+def lineage_moments(steps: Sequence[Evaluation], maximising: bool) -> list[list[LineageMoment]]:
     moments: list[list[LineageMoment]] = [[] for _ in steps]
     moments[0].append("founder")
     sign = -1 if maximising else 1

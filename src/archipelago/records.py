@@ -29,11 +29,13 @@ class Evaluation(NamedTuple):
     # What produced the individual, e.g. migration_arrival; None when the record leaves it out.
     operator: str | None = None
     gp_exact_constants: object = None
+    # A migrant's source island and the id of its copy there, which lineage analyses follow across islands.
+    origin_island: int | None = None
+    origin_individual_id: str | None = None
 
 
 @dataclass(frozen=True)
 class MigrationCheckpoint:
-    transfer_id: str
     generation: int
     source_island: int
     target_island: int
@@ -145,6 +147,7 @@ def _genome_repr(value: Any) -> str | list[Any] | dict[str, Any]:
 
 def parse_row(row: Mapping[str, Any], index: int) -> Evaluation:
     operator = row.get("operator")
+    origin_island, origin_id = row.get("origin_island"), row.get("origin_individual_id")
     return Evaluation(
         island_id=_field(row, index, "island_id", _int),
         eval_index=_field(row, index, "eval_index", _int),
@@ -160,6 +163,8 @@ def parse_row(row: Mapping[str, Any], index: int) -> Evaluation:
         genome_repr_mode=_field(row, index, "genome_repr_mode", _str),
         operator=operator if isinstance(operator, str) else None,
         gp_exact_constants=row.get("gp_exact_constants"),
+        origin_island=origin_island if isinstance(origin_island, int) and not isinstance(origin_island, bool) else None,
+        origin_individual_id=origin_id if isinstance(origin_id, str) else None,
     )
 
 
@@ -224,7 +229,7 @@ def count_migrants(log: EventLog, event: Mapping[str, Any]) -> None:
         and min(source, destination, generation) >= 0
     ):
         before = event.get("pre_migration_best_individual_id")
-        checkpoint = MigrationCheckpoint(transfer, generation, source, destination, before if isinstance(before, str) else None)
+        checkpoint = MigrationCheckpoint(generation, source, destination, before if isinstance(before, str) else None)
         for arrival in arrivals:
             if isinstance(arrival, str):
                 log.migration_checkpoints.setdefault(arrival, checkpoint)
