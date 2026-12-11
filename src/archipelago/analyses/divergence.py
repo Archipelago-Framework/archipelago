@@ -5,12 +5,7 @@ from itertools import combinations
 import numpy as np
 from scipy.sparse import csr_matrix
 
-from ..models import (
-    Separation,
-    SeparationPairs,
-    SeparationWindowPairs,
-    SeparationWindows,
-)
+from ..models import Divergence, DivergencePairs, DivergenceWindowPairs, DivergenceWindows
 
 # How separate the islands are: MMD (maximum mean discrepancy) between their genomes. Exact MMD
 # sums a Gaussian kernel exp(-|x - y|^2 / h) over every pair of points, which is quadratic. With
@@ -126,7 +121,7 @@ def window_divergence(
 # MMD between islands for one run: every pair over the whole run with a generation-swap p-value,
 # and every pair per window of generations at that window's own scale (one whole-run scale is set
 # by the wide early search and makes a contracted late population look the same everywhere).
-def island_divergence(x: np.ndarray, islands: np.ndarray, generations: np.ndarray, seq: np.ndarray, seed: int) -> Separation:
+def island_divergence(x: np.ndarray, islands: np.ndarray, generations: np.ndarray, seq: np.ndarray, seed: int) -> Divergence:
     order = np.lexsort((seq, islands))
     x, islands, generations, seq = x[order], islands[order], generations[order], seq[order]
     keys = sorted(int(i) for i in np.unique(islands))
@@ -163,10 +158,9 @@ def island_divergence(x: np.ndarray, islands: np.ndarray, generations: np.ndarra
                 for name, value in zip(("window", "a", "b", "mmd2"), (index, a, b, gap)):
                     window_pairs[name].append(value)
 
-    return Separation.model_construct(
-        method="mmd-random-fourier-features",
+    return Divergence.model_construct(
         typical_distance=typical,
-        pairs=SeparationPairs.model_construct(**pairs),
-        windows=SeparationWindows.model_construct(**windows),
-        window_pairs=SeparationWindowPairs.model_construct(**window_pairs),
+        pairs=DivergencePairs.model_construct(**pairs),
+        windows=DivergenceWindows.model_construct(**windows),
+        window_pairs=DivergenceWindowPairs.model_construct(**window_pairs),
     )

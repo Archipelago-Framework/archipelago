@@ -5,11 +5,10 @@ from dataclasses import dataclass, field
 from math import isfinite
 from typing import Any, NamedTuple
 
-from pydantic import ValidationError
+from pydantic import BaseModel, ValidationError
 
 from .encoding import genome as genome_mod
 from .errors import SchemaError, UnsupportedEncoding
-from .models import GenerationSummary, IslandEnd
 
 
 class Evaluation(NamedTuple):
@@ -32,6 +31,27 @@ class Evaluation(NamedTuple):
     # A migrant's source island and the id of its copy there, which lineage analyses follow across islands.
     origin_island: int | None = None
     origin_individual_id: str | None = None
+
+
+class GenerationEndEvent(BaseModel):
+    island_id: int
+    generation: int
+    evaluations_total: int | None = None
+    best_fitness: float | None = None
+    best_so_far_fitness: float | None = None
+    mean_fitness: float | None = None
+    std_fitness: float | None = None
+    diversity: float | None = None
+    diversity_metric: str | None = None
+    diversity_sample_size: int | None = None
+
+
+class IslandEndEvent(BaseModel):
+    island_id: int
+    termination_reason: str
+    generations_completed: int
+    evaluations_total: int
+    generations_since_improvement: int | None = None
 
 
 @dataclass(frozen=True)
@@ -74,8 +94,8 @@ class RunMeta:
     # (destination generation, source island, destination island, migrants, source generation) per migration
     arrivals: tuple[tuple[int, int, int, int, int], ...] = ()
     # First generation_end summary per (island id, generation).
-    generation_summaries: dict[tuple[int, int], GenerationSummary] = field(default_factory=dict)
-    island_ends: dict[int, IslandEnd] = field(default_factory=dict)
+    generation_summaries: dict[tuple[int, int], GenerationEndEvent] = field(default_factory=dict)
+    island_ends: dict[int, IslandEndEvent] = field(default_factory=dict)
     stagnation_generations: int | None = None
     objective_direction_recorded: bool = False
     # The first island_start's algorithm_params per island.
@@ -200,8 +220,8 @@ class EventLog:
     leader_migrant_ancestors: dict[tuple[int, int], frozenset[str]] = field(default_factory=dict)
     route_migrants: dict[tuple[int, int], int] = field(default_factory=dict)
     arrivals: list[tuple[int, int, int, int, int]] = field(default_factory=list)
-    generation_summaries: dict[tuple[int, int], GenerationSummary] = field(default_factory=dict)
-    island_ends: dict[int, IslandEnd] = field(default_factory=dict)
+    generation_summaries: dict[tuple[int, int], GenerationEndEvent] = field(default_factory=dict)
+    island_ends: dict[int, IslandEndEvent] = field(default_factory=dict)
     island_algorithm_params: dict[int, dict[str, Any]] = field(default_factory=dict)
 
 
@@ -240,16 +260,16 @@ def count_migrants(log: EventLog, event: Mapping[str, Any]) -> None:
             log.arrivals.append((generation, source, destination, migrants, sent))
 
 
-# Keeps the first summary per island and generation, with only GenerationSummary's fields and non-finite values as None.
-# A summary without a valid island and generation, or one that doesn't fit GenerationSummary, is skipped.
+# Keeps the first summary per island and generation, with only GenerationEndEvent's fields and non-finite values as None.
+# A summary without a valid island and generation, or one that doesn't fit GenerationEndEvent, is skipped.
 def record_generation(log: EventLog, event: Mapping[str, Any]) -> None:
     island, generation = event.get("island_id"), event.get("generation")
     if type(island) is not int or type(generation) is not int or generation < 0 or (island, generation) in log.generation_summaries:
         return
-    fields = {key: event[key] for key in GenerationSummary.model_fields if key in event}
+    fields = {key: event[key] for key in GenerationEndEvent.model_fields if key in event}
     finite = {key: None if isinstance(value, float) and not isfinite(value) else value for key, value in fields.items()}
     try:
-        summary = GenerationSummary.model_validate(finite)
+        summary = GenerationEndEvent.model_validate(finite)
     except ValidationError:
         return
     log.generation_summaries[(island, generation)] = summary
@@ -261,13 +281,13 @@ def record_generation(log: EventLog, event: Mapping[str, Any]) -> None:
             log.leader_migrant_ancestors[(island, generation)] = frozenset(ancestors)
 
 
-# Keeps the first island_end per island, with only IslandEnd's fields.
+# Keeps the first island_end per island, with only IslandEndEvent's fields.
 def record_island_end(log: EventLog, event: Mapping[str, Any]) -> None:
     island = event.get("island_id")
     if type(island) is not int or island in log.island_ends:
         return
     try:
-        log.island_ends[island] = IslandEnd(**{key: event[key] for key in IslandEnd.model_fields if key in event})
+        log.island_ends[island] = IslandEndEvent(**{key: event[key] for key in IslandEndEvent.model_fields if key in event})
     except ValidationError:
         return
 

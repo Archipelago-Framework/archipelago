@@ -4,12 +4,102 @@ from pydantic import BaseModel, Field
 
 from .config import AttractorConfig
 
-# The graph models hold tens of thousands of list elements. They are built with
-# model_construct() from lists that are already clean, so pydantic never re-validates them.
+# Facts are what the logs record or what is counted from them; analyses are inferred, and each is ready or unavailable.
+# Tables that grow with the run are columnar: row i is position i in every list.
 
 
-# Columnar node table: node i is position i in every list, in id order. Ids are stable for
-# the whole run and never reused; faded nodes leave gaps.
+# --- run ---
+
+
+class RunInfo(BaseModel):
+    run_id: str
+    algorithm: str
+    benchmark: str
+    migration_topology: str | None
+    islands: list[int]
+    maximising: bool
+    budget_per_island: int | None = None
+    stagnation_generations: int | None = None
+    # From the runner or the stock-instance catalogue; None when the problem has none.
+    known_optimum: float | None = None
+    best_island: int | None = None
+
+
+# --- islands ---
+
+
+# The first of the island's usable evaluations (by eval_index) to reach its best fitness.
+# evaluations is the island's count at the end of that generation, when the runner logged it.
+class IslandBest(BaseModel):
+    fitness: float
+    individual_id: str
+    generation: int
+    evaluations: int | None
+
+
+# From the island_end event; reason is the runner's TerminationReason, e.g. stagnation or max_evaluations.
+class IslandEnd(BaseModel):
+    reason: str
+    generations: int
+    evaluations: int
+    since_improvement: int | None = None
+
+
+# best is None for an island with no usable evaluation, end is None for one that logged no island_end (it crashed).
+class Island(BaseModel):
+    island: int
+    best: IslandBest | None
+    end: IslandEnd | None
+
+
+# --- history ---
+
+
+# The runner's generation_end statistics, one row per (island, generation), sorted by both. Empty for logs without them.
+class History(BaseModel):
+    island: list[int]
+    generation: list[int]
+    # Cumulative, at the end of the generation.
+    evaluations: list[int | None]
+    best: list[float | None]
+    best_so_far: list[float | None]
+    mean: list[float | None]
+    std: list[float | None]
+    diversity: list[float | None]
+    diversity_sample_size: list[int | None]
+    # The runner's definition, which depends on the genome representation.
+    diversity_metric: str | None
+
+
+# --- migration ---
+
+
+# Counted from the migration events over the whole run.
+class MigrationRoute(BaseModel):
+    source: int
+    target: int
+    migrants: int
+
+
+# One row per migration that brought migrants, sorted by (generation, source, target).
+# generation is the target's generation at arrival, source_generation the source's when it sent them.
+class Deliveries(BaseModel):
+    generation: list[int]
+    source: list[int]
+    target: list[int]
+    migrants: list[int]
+    source_generation: list[int]
+
+
+class Migration(BaseModel):
+    routes: list[MigrationRoute]
+    deliveries: Deliveries
+
+
+# --- search ---
+
+
+# In id order. Ids are stable for the whole run and never reused; faded nodes leave gaps.
 class Nodes(BaseModel):
     id: list[int]
     island: list[int]
@@ -24,19 +114,13 @@ class Nodes(BaseModel):
     progress: list[float]
     first_eval: list[int]
     last_eval: list[int]
-    in_degree: list[int]
-    out_degree: list[int]
     islands_sharing: list[int]
-    island_best: list[bool]
-    overall_best: list[bool]
     faded: list[bool]  # DenStream faded the node out but it stays if it is an island's best
-    migration_endpoint: list[bool]
     genome_hash: list[str]
     weight: list[float | None] | None
 
 
-# Parent -> child lineage within an island; weight = how many times the step was taken.
-# source and target are node ids.
+# Parent -> child steps within an island, between node ids; weight counts how often a step was taken.
 class Edges(BaseModel):
     id: list[int]
     source: list[int]
@@ -44,8 +128,7 @@ class Edges(BaseModel):
     weight: list[int]
 
 
-# Migrant origin node -> arrival node; count = migrants that took this route.
-# source and target are node ids.
+# Migrant origin node -> arrival node; count is how many migrants took it.
 class Migrations(BaseModel):
     id: list[int]
     source: list[int]
@@ -57,21 +140,10 @@ class Graph(BaseModel):
     nodes: Nodes
     edges: Edges
     migrations: Migrations
+    island_best: list[int]
+    overall_best: int | None
     # Mean number of islands per occupied cluster.
     overlap: float
-
-
-class RunInfo(BaseModel):
-    run_id: str
-    algorithm: str
-    benchmark: str
-    migration_topology: str | None
-    islands: list[int]
-    maximising: bool
-    budget_per_island: int | None = None
-    stagnation_generations: int | None = None
-    # The benchmark's best possible value, from the runner or the stock-instance catalogue; None when the problem has none.
-    known_optimum: float | None = None
 
 
 class LayoutInfo(BaseModel):
@@ -94,7 +166,8 @@ class Resolved(BaseModel):
     lsh_bucket_width: float | None
 
 
-class ClusteringInfo(BaseModel):
+# diagnostics doesn't repeat the distances in resolved.
+class Pipeline(BaseModel):
     stages: list[str]
     counts: Counts
     resolved: Resolved
@@ -102,42 +175,79 @@ class ClusteringInfo(BaseModel):
     elapsed_seconds: float
 
 
-# One entry per island pair over the whole run. mmd2: how different the two populations are
-# (0 = identical); p: generation-swap test, small = a real difference.
-class SeparationPairs(BaseModel):
+class Search(BaseModel):
+    graph: Graph
+    layout: LayoutInfo
+    pipeline: Pipeline
+
+
+# --- analyses ---
+
+
+class Unavailable(BaseModel):
+    status: Literal["unavailable"] = "unavailable"
+    detail: str
+
+
+# Where the run first had made a share of its improvement along one axis, and which island got there.
+# x is a generation or that generation's evaluation count, and fitness the island's best-so-far there.
+class ConvergencePoint(BaseModel):
+    island: int
+    x: int
+    fitness: float
+    # Share of all islands' search along this axis that came after x.
+    after: float
+
+
+class ConvergenceLevel(BaseModel):
+    share: float
+    generation: ConvergencePoint
+    evaluations: ConvergencePoint | None
+
+
+# From the best starting value to the final best, in orders of magnitude (log) when minimising with every value above 0, otherwise in fitness.
+class Convergence(BaseModel):
+    status: Literal["ready"] = "ready"
+    scale: Literal["log", "linear"]
+    start_fitness: float
+    final_fitness: float
+    # One per share in CONVERGENCE_SHARES, in that order; empty when the best never moved.
+    levels: list[ConvergenceLevel]
+
+
+# Whole run. mmd2 is how different two islands' populations are (0 = identical); p is a generation-swap test, small meaning a real difference.
+class DivergencePairs(BaseModel):
     a: list[int]
     b: list[int]
     mmd2: list[float]
     p: list[float]
 
 
-# One entry per window of generations, each with its own distance scale.
-class SeparationWindows(BaseModel):
+# Each window of generations has its own distance scale.
+class DivergenceWindows(BaseModel):
     from_generation: list[int]
     typical_distance: list[float]
 
 
-# One entry per (window, island pair) with both islands present; window indexes into windows.
-class SeparationWindowPairs(BaseModel):
+# One row per (window, island pair) with both islands present; window indexes into windows.
+class DivergenceWindowPairs(BaseModel):
     window: list[int]
     a: list[int]
     b: list[int]
     mmd2: list[float]
 
 
-# How separate the islands are in genome space (MMD via random Fourier features).
-class Separation(BaseModel):
-    method: Literal["mmd-random-fourier-features"]
-    # Typical distance between two genomes in the run: the scale MMD measures against.
+# MMD between the islands' genomes, via random Fourier features.
+class Divergence(BaseModel):
+    status: Literal["ready"] = "ready"
+    # The typical distance between two genomes in the run, the scale MMD measures against.
     typical_distance: float | None
-    pairs: SeparationPairs
-    windows: SeparationWindows
-    window_pairs: SeparationWindowPairs
+    pairs: DivergencePairs
+    windows: DivergenceWindows
+    window_pairs: DivergenceWindowPairs
 
 
-# --- explainability ---
-
-# A Shapley player: an island id, or a (source island, destination island) migration route.
+# A Shapley player: an island id, or a (source island, target island) migration route.
 type Player = int | tuple[int, int]
 
 
@@ -172,7 +282,7 @@ class ShapleyGame(BaseModel):
     players: list[ShapleyPlayer]  # Highest value first
     # Every coalition when the game is exact; empty when sampled.
     coalitions: list[ShapleyCoalition]
-    # A few example player orders, each as the steps of adding one player at a time.
+    # A few example player orders, adding one player at a time.
     orders: list[list[ShapleyStep]]
 
 
@@ -184,7 +294,7 @@ class LineageCoverage(BaseModel):
 
 # The run's improvement over its best founder, split between islands and, separately, between migration routes.
 # The two games have different empty values, so their Shapley values must not be added together.
-class ShapleyAttribution(BaseModel):
+class Attribution(BaseModel):
     status: Literal["ready"] = "ready"
     # Gains in orders of magnitude (log) or in fitness
     scale: Literal["log", "linear"]
@@ -197,150 +307,20 @@ class ShapleyAttribution(BaseModel):
     routes: ShapleyGame
 
 
-class ExplainabilityAnalysisUnavailable(BaseModel):
-    status: Literal["unavailable"] = "unavailable"
-    detail: str
-
-
-class AttractorEpisode(BaseModel):
-    id: str
-    island_id: int
-    improvement_ordinal: int
-    incumbent_id: str
-    incumbent_genome_hash: str
-    incumbent_fitness: float
-    node_id: str | None
-    location_status: Literal["located", "unavailable"]
-    start_eval: int
-    end_eval: int
-    gap_evaluations: int
-    start_generation: int
-    end_generation: int
-    status: Literal["completed", "censored"]
-    escape_id: str | None = None
-    escape_fitness: float | None = None
-    termination_reason: str | None = None
-
-
-class AttractorNode(BaseModel):
-    id: str
-    representative_episode_id: str
-    representative_location: list[float] | list[int] | str
-    encoding: str
-    x: float
-    y: float
-    representative_fitness: float
-    min_fitness: float
-    max_fitness: float
-    episode_count: int
-    completed_count: int
-    censored_count: int
-    island_count: int
-
-
-class AttractorNodeUsage(BaseModel):
-    node_id: str
-    island_id: int
-    episode_count: int
-    completed_count: int
-    censored_count: int
-    completed_gap_median: float | None
-    max_observed_gap: int
-
-
-class AttractorTransition(BaseModel):
-    id: str
-    island_id: int
-    source_episode_id: str
-    target_episode_id: str
-    source_node_id: str | None
-    target_node_id: str | None
-    establishment_gap_evaluations: int
-    skipped_improvements: int
-
-
-class AttractorEdge(BaseModel):
-    id: str
-    island_id: int
-    source_node_id: str
-    target_node_id: str
-    transition_ids: list[str]
-    transition_count: int
-    establishment_gap_min: int
-    establishment_gap_median: float
-    establishment_gap_max: int
-
-
-class AttractorLayout(BaseModel):
-    method: Literal["original", "pca", "mds", "none"]
-    x_axis: str
-    y_axis: str
-    representation: str
-    original_dimension: int | None
-    feature_metric: Literal["l2", "hamming", "jaccard"] | None
-    normalisation: Literal["benchmark-bounds", "raw-units", "feature-adapter", "none"]
-    variance_kept: float | None
-    seed: int
-
-
-class AttractorIslandIssue(BaseModel):
-    island_id: int
-    reason: str
-
-
-class AttractorCoverage(BaseModel):
-    included_islands: list[int]
-    excluded_islands: list[AttractorIslandIssue]
-    tail_warnings: list[AttractorIslandIssue]
-    unlocated_episodes: int
-    complete: bool
-
-
-class AttractorSummary(BaseModel):
-    island_id: int | None
-    island_count: int
-    episode_count: int
-    completed_count: int
-    censored_count: int
-    location_count: int
-    transition_count: int
-    completed_gap_median: float | None
-    max_observed_gap: int | None
-
-
-class AttractorAnalysis(BaseModel):
-    status: Literal["ready"] = "ready"
-    settings: AttractorConfig
-    maximising: bool
-    matching_rule: Literal["representative-linf", "exact-decoded"]
-    layout: AttractorLayout
-    coverage: AttractorCoverage
-    summary: AttractorSummary
-    island_summaries: list[AttractorSummary]
-    nodes: list[AttractorNode]
-    node_usage: list[AttractorNodeUsage]
-    episodes: list[AttractorEpisode]
-    transitions: list[AttractorTransition]
-    edges: list[AttractorEdge]
-    warnings: list[str]
-    elapsed_seconds: float
-
-
 class LineageShare(BaseModel):
-    island_id: int
+    island: int
     share: float
 
 
-# Ancestry share that sat on `source` at column `step` and on `destination` at column step + 1, split by founder island.
+# Ancestry share that sat on `source` at column `step` and on `target` at column step + 1, split by founder island.
 class LineageFlow(BaseModel):
     step: int
     source: int
-    destination: int
+    target: int
     founder: int
     share: float
 
 
-# What happened at a step of a dominant lineage worth marking.
 type LineageMoment = Literal["founder", "migration", "improvement", "best"]
 
 
@@ -348,7 +328,7 @@ type LineageMoment = Literal["founder", "migration", "improvement", "best"]
 # others is what its other parents passed on of the best, by their island.
 class LineageStep(BaseModel):
     individual_id: str
-    island_id: int
+    island: int
     generation: int
     fitness: float
     operator: str | None
@@ -360,7 +340,7 @@ class LineageStep(BaseModel):
 
 class BestLineage(BaseModel):
     status: Literal["ready"] = "ready"
-    island_id: int
+    island: int
     # Evaluations in the best's ancestry, the best included.
     ancestry_size: int
     # Sorted by share, largest first; the shares sum to one.
@@ -378,12 +358,92 @@ class BestLineage(BaseModel):
     dominant_lineage: list[LineageStep]
 
 
-type IslandLineage = Annotated[BestLineage | ExplainabilityAnalysisUnavailable, Field(discriminator="status")]
+type IslandLineage = Annotated[BestLineage | Unavailable, Field(discriminator="status")]
 
 
-class LineageAttribution(BaseModel):
+class Lineage(BaseModel):
     status: Literal["ready"] = "ready"
     islands: dict[int, IslandLineage]
+
+
+# A best-so-far interval on one island that lasted at least min_stall_evaluations.
+# Evaluation counts are one-based and a censored episode ends at the island's last observation.
+# Consecutive episodes on an island are its transitions: the gap is the difference of their start_evals,
+# and the improvements skipped between them the difference of their improvement_ordinals minus one.
+class AttractorEpisode(BaseModel):
+    id: str
+    island: int
+    improvement_ordinal: int
+    incumbent_id: str
+    incumbent_genome_hash: str
+    incumbent_fitness: float
+    # None when the incumbent's genome gave no usable location.
+    node_id: str | None
+    start_eval: int
+    end_eval: int
+    gap_evaluations: int
+    start_generation: int
+    end_generation: int
+    status: Literal["completed", "censored"]
+    escape_id: str | None = None
+    escape_fitness: float | None = None
+    termination_reason: str | None = None
+
+
+# A location stalls were found at, represented by the first stall found there; min and max are over its stalls' fitness.
+class AttractorNode(BaseModel):
+    id: str
+    representative_episode_id: str
+    representative_location: list[float] | list[int] | str
+    x: float
+    y: float
+    representative_fitness: float
+    min_fitness: float
+    max_fitness: float
+
+
+# Transitions between two located nodes on one island, with their establishment gaps.
+class AttractorEdge(BaseModel):
+    id: str
+    island: int
+    source: str
+    target: str
+    transition_count: int
+    establishment_gap_min: int
+    establishment_gap_median: float
+    establishment_gap_max: int
+
+
+class AttractorLayout(BaseModel):
+    method: Literal["original", "pca", "mds", "none"]
+    x_axis: str
+    y_axis: str
+    original_dimension: int | None
+    normalisation: Literal["benchmark-bounds", "raw-units", "feature-adapter", "none"]
+    variance_kept: float | None
+
+
+class AttractorIslandIssue(BaseModel):
+    island: int
+    reason: str
+
+
+class AttractorCoverage(BaseModel):
+    included_islands: list[int]
+    excluded_islands: list[AttractorIslandIssue]
+    tail_warnings: list[AttractorIslandIssue]
+    unlocated_episodes: int
+    complete: bool
+
+
+class Attractors(BaseModel):
+    status: Literal["ready"] = "ready"
+    settings: AttractorConfig
+    layout: AttractorLayout
+    coverage: AttractorCoverage
+    nodes: list[AttractorNode]
+    episodes: list[AttractorEpisode]
+    edges: list[AttractorEdge]
 
 
 class ReferenceOptimum(BaseModel):
@@ -398,9 +458,12 @@ class ReferenceOptimum(BaseModel):
     funnel: str
 
 
+# A monotonic ILS sample of the problem: `starts` chains, each stopping after `patience` failed kicks in a row or at `kick_cap` kicks.
 class ReferenceLon(BaseModel):
     method: str
+    starts: int
     patience: int
+    kick_cap: int
     # Chains stopped by the kick cap before the patience ran out.
     capped: int
     optima: list[ReferenceOptimum]
@@ -444,7 +507,7 @@ class IslandDepth(BaseModel):
 
 
 # The landscape view of a run: a reference LON of its problem, and the basins its island leaders sat in.
-class LonAnalysis(BaseModel):
+class Optima(BaseModel):
     status: Literal["ready"] = "ready"
     problem: str
     target: float | None
@@ -453,135 +516,57 @@ class LonAnalysis(BaseModel):
     depths: list[IslandDepth]
 
 
-class MigrationOutcome(BaseModel):
-    generation: int
-    source: int
-    target: int
-    migrant: float
-    # The receiving population's leader just before the delivery, or the island's best so far when the runner didn't log it.
-    baseline: float | None
-    baseline_kind: Literal["leader", "best_so_far"]
-    # The best score among the migrant's descendants on the receiving island until the next delivery there.
-    descendant_before_next: float | None
-    # Whether the island's leader a few generations later descends from the migrant; None when that can't be settled.
-    reached_leader: bool | None
-    unknown_reason: Literal["no_window", "several_deliveries", "another_migration", "no_leader", "no_lineage"] | None
-    leader_after: float | None
+type UnknownReason = Literal["no_window", "several_deliveries", "another_migration", "no_leader", "no_lineage"]
 
 
+# One row per migrant, sorted by (generation, target, source).
 class MigrationOutcomes(BaseModel):
     status: Literal["ready"] = "ready"
-    outcomes: list[MigrationOutcome]
+    generation: list[int]
+    source: list[int]
+    target: list[int]
+    migrant: list[float]
+    # The receiving population's leader just before the delivery, or the island's best so far when the runner didn't log it.
+    baseline: list[float | None]
+    baseline_kind: list[Literal["leader", "best_so_far"]]
+    # The best score among the migrant's descendants on the receiving island until the next delivery there.
+    descendant_before_next: list[float | None]
+    # Whether the island's leader a few generations later descends from the migrant; None when that can't be settled.
+    reached_leader: list[bool | None]
+    unknown_reason: list[UnknownReason | None]
+    leader_after: list[float | None]
 
 
-class Explainability(BaseModel):
-    shapley: Annotated[ShapleyAttribution | ExplainabilityAnalysisUnavailable, Field(discriminator="status")]
-    attractors: Annotated[AttractorAnalysis | ExplainabilityAnalysisUnavailable, Field(discriminator="status")]
-    lineage: Annotated[LineageAttribution | ExplainabilityAnalysisUnavailable, Field(discriminator="status")]
-    lon: Annotated[LonAnalysis | ExplainabilityAnalysisUnavailable, Field(discriminator="status")]
-    migration_outcomes: Annotated[MigrationOutcomes | ExplainabilityAnalysisUnavailable, Field(discriminator="status")]
+class Analyses(BaseModel):
+    convergence: Annotated[Convergence | Unavailable, Field(discriminator="status")]
+    divergence: Annotated[Divergence | Unavailable, Field(discriminator="status")]
+    attribution: Annotated[Attribution | Unavailable, Field(discriminator="status")]
+    lineage: Annotated[Lineage | Unavailable, Field(discriminator="status")]
+    attractors: Annotated[Attractors | Unavailable, Field(discriminator="status")]
+    optima: Annotated[Optima | Unavailable, Field(discriminator="status")]
+    migration_outcomes: Annotated[MigrationOutcomes | Unavailable, Field(discriminator="status")]
 
 
-# Migrants that went from one island to another, counted from the migration events.
-class MigrationRoute(BaseModel):
-    source: int
-    destination: int
-    migrants: int
+# --- issues ---
 
 
-class MigrationArrival(BaseModel):
-    generation: int
-    source: int
-    destination: int
-    migrants: int
-    source_generation: int
-
-
-# Recorded generation_end statistics; no values are inferred from clustered nodes.
-class GenerationSummary(BaseModel):
-    island_id: int
-    generation: int
-    evaluations_total: int | None = None
-    best_fitness: float | None = None
-    best_so_far_fitness: float | None = None
-    mean_fitness: float | None = None
-    std_fitness: float | None = None
-    diversity: float | None = None
-    # Diversity depends on the representation; retain the runner's definition and sample size.
-    diversity_metric: str | None = None
-    diversity_sample_size: int | None = None
-
-
-# Why and when an island stopped, as its island_end event said. termination_reason is the runner's TerminationReason:
-# stagnation, max_evaluations, target_fitness_reached, max_generations, time_limit, error or aborted.
-class IslandEnd(BaseModel):
-    island_id: int
-    termination_reason: str
-    generations_completed: int
-    evaluations_total: int
-    generations_since_improvement: int | None = None
-
-
-# An island's best evaluation: its best fitness, the first of its usable evaluations to reach it (by eval_index).
-class IslandBest(BaseModel):
-    island_id: int
-    fitness: float
-    individual_id: str
-    generation: int
-    evaluations: int | None
-    # The graph node holding the evaluation; it is kept in the graph even when DenStream faded it out.
-    node: int
-
-
-# Where the run first had made a share of its improvement along one axis, and which island got there.
-# x is a generation or that generation's evaluations_total, and fitness the island's best-so-far there.
-class ConvergencePoint(BaseModel):
-    island_id: int
-    x: int
-    fitness: float
-    # Share of all islands' search along this axis that came after x.
-    after: float
-
-
-class ConvergenceLevel(BaseModel):
-    share: float
-    generation: ConvergencePoint
-    evaluations: ConvergencePoint | None
-
-
-# How the run's best moved from its best starting value to its final best
-# Measured in orders of magnitude (log) when minimising with every value above 0, otherwise in fitness.
-class Convergence(BaseModel):
-    scale: Literal["log", "linear"]
-    start_fitness: float
-    final_fitness: float
-    # One per share in CONVERGENCE_SHARES, in that order; empty when the best never moved.
-    levels: list[ConvergenceLevel]
-
-
-class Result(BaseModel):
-    run: RunInfo
-    layout: LayoutInfo
-    graph: Graph
-    clustering: ClusteringInfo
-    separation: Separation
-    migration_routes: list[MigrationRoute]
-    # Sorted by (generation, source, destination).
-    migration_arrivals: list[MigrationArrival]
-    # Sorted by (island_id, generation). Empty for logs without generation summaries.
-    generation_history: list[GenerationSummary]
-    # One per island that logged island_end, sorted by island_id; an island that crashed has none.
-    island_ends: list[IslandEnd] = []
-    island_bests: list[IslandBest]
-    run_best_island: int | None
-    # None for logs without generation summaries
-    convergence: Convergence | None
-    explainability: Explainability
+class Issues(BaseModel):
     malformed_rows: int
     warnings: list[str]
 
 
-# --- streaming updates: what changed since the previous update ---
+class Result(BaseModel):
+    run: RunInfo
+    # One per island in run.islands.
+    islands: list[Island]
+    history: History
+    migration: Migration
+    search: Search
+    analyses: Analyses
+    issues: Issues
+
+
+# --- streaming updates: what changed since the previous one, under Result's keys ---
 
 
 # Live nodes already sent whose stats changed (exact comparison).
@@ -597,15 +582,11 @@ class NodeChanges(BaseModel):
     progress: list[float]
     first_eval: list[int]
     last_eval: list[int]
-    in_degree: list[int]
-    out_degree: list[int]
     islands_sharing: list[int]
-    migration_endpoint: list[bool]
     faded: list[bool]
 
 
-# Every node's rank drifts as each new row arrives, so percentiles travel on their own and only
-# when one moved by more than DRIFT_TOLERANCE since it was last sent.
+# Every rank drifts as rows arrive, so a percentile is sent only when it moved by more than DRIFT_TOLERANCE.
 class PercentileChanges(BaseModel):
     id: list[int]
     fitness_percentile: list[float]
@@ -635,9 +616,8 @@ class MigrationChanges(BaseModel):
     count: list[int]
 
 
-# Apply in this order: add new_nodes; overwrite updated_nodes, percentiles, weights and positions; drop
-# removed_nodes with every edge and migration touching them; add new edges and migrations;
-# overwrite their updates; set the bests and overlap.
+# Apply in field order: add new_nodes, then overwrite updated_nodes, percentiles, weights and positions.
+# Removed nodes take every edge and migration touching them before new ones are added and updated.
 class GraphDelta(BaseModel):
     new_nodes: Nodes
     updated_nodes: NodeChanges
@@ -654,12 +634,21 @@ class GraphDelta(BaseModel):
     overlap: float
 
 
+# layout is sent only when it was refitted.
+class SearchDelta(BaseModel):
+    graph: GraphDelta
+    layout: LayoutInfo | None
+    pipeline: Pipeline
+
+
+# Every route's migrants so far.
+class MigrationDelta(BaseModel):
+    routes: list[MigrationRoute]
+
+
 class Update(BaseModel):
     status: Literal["warming_up", "live"]
     maximising: bool | None  # None while warming up
-    migration_routes: list[MigrationRoute]
-    layout: LayoutInfo | None
-    clustering: ClusteringInfo
-    malformed_rows: int
-    warnings: list[str]
-    graph: GraphDelta
+    search: SearchDelta
+    migration: MigrationDelta
+    issues: Issues

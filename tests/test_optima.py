@@ -2,8 +2,8 @@ from math import cos, dist, isclose, pi, sin
 from typing import Any
 
 from archipelago.analyses.migration_outcomes import build_migration_outcomes
-from archipelago.analyses.optima import build_lon
-from archipelago.models import ExplainabilityAnalysisUnavailable, LonAnalysis
+from archipelago.analyses.optima import build_optima
+from archipelago.models import Optima, Unavailable
 from archipelago.records import parse_run
 
 # Eight cities on a circle: the best tour walks the rim.
@@ -62,9 +62,9 @@ def _tsp_run(scramble_offset: float = 0.0):
 
 def test_lon_samples_the_tsp_reference_and_places_the_island_leaders_in_it() -> None:
     run = _tsp_run()
-    lon = build_lon(run.meta, run.evaluations, run.meta.migrations)
+    lon = build_optima(run.meta, run.evaluations, run.meta.migrations)
 
-    assert isinstance(lon, LonAnalysis)
+    assert isinstance(lon, Optima)
     assert lon.problem == "TSP" and lon.target is not None and isclose(lon.target, _length(RIM))
     assert any(optimum.kind == "global" for optimum in lon.reference.optima)
     assert any(basin.is_global for basin in lon.paths.basins)
@@ -74,9 +74,9 @@ def test_lon_samples_the_tsp_reference_and_places_the_island_leaders_in_it() -> 
 
 def test_lon_is_unavailable_when_the_logged_scores_dont_match_the_instance() -> None:
     run = _tsp_run(scramble_offset=1.0)
-    lon = build_lon(run.meta, run.evaluations, run.meta.migrations)
+    lon = build_optima(run.meta, run.evaluations, run.meta.migrations)
 
-    assert isinstance(lon, ExplainabilityAnalysisUnavailable)
+    assert isinstance(lon, Unavailable)
     assert "don't match" in lon.detail
 
 
@@ -112,7 +112,9 @@ def test_a_descendant_counts_only_until_the_next_delivery_reaches_the_island() -
         ),
     ]
     run = parse_run(rows, events)
-    first, second = build_migration_outcomes(run.meta, run.evaluations, run.meta.migrations).outcomes
+    outcomes = build_migration_outcomes(run.meta, run.evaluations, run.meta.migrations)
 
-    assert (first.migrant, first.baseline, first.baseline_kind, first.descendant_before_next) == (12.0, 9.0, "best_so_far", 8.0)
-    assert (second.migrant, second.baseline, second.descendant_before_next) == (7.5, 8.0, None)
+    assert outcomes.migrant == [12.0, 7.5]
+    assert outcomes.baseline == [9.0, 8.0]
+    assert outcomes.baseline_kind[0] == "best_so_far"
+    assert outcomes.descendant_before_next == [8.0, None]

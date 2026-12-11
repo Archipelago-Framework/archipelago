@@ -12,7 +12,7 @@ def test_continuous_matching_uses_original_coordinates_fixed_representatives_and
     a, b, c, d = representatives
     assert [rep.location for rep in representatives] == [[0, 0], [1, 0], [2.5, 0.1], [0, 1.1]]
     assert [ep.node_id for ep in episodes] == [a.id, b.id, a.id, b.id, b.id, c.id, d.id]
-    assert [ep.island_id for ep in episodes] == list(range(len(rows)))
+    assert [ep.island for ep in episodes] == list(range(len(rows)))
     assert all(ep.incumbent_fitness == 2 for ep in episodes)
 
 
@@ -55,4 +55,4 @@ def test_invalid_continuous_location_keeps_the_episode_and_its_fitness(bad_value
     row = attractor_history(2)[0]._replace(genome_repr=bad_value)
     nodes, [episode] = match_attractor_locations(row, params={"dimension": 2})
     assert nodes == []
-    assert (episode.node_id, episode.location_status, episode.incumbent_fitness) == (None, "unavailable", 2)
+    assert (episode.node_id, episode.incumbent_fitness) == (None, 2)

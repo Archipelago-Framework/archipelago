@@ -2,7 +2,7 @@ import random
 from collections.abc import Callable, Sequence
 from math import comb, log10, sqrt
 
-from ..models import LineageCoverage, Player, RunInfo, ShapleyAttribution, ShapleyCoalition, ShapleyGame, ShapleyPlayer, ShapleyStep
+from ..models import Attribution, LineageCoverage, Player, RunInfo, ShapleyCoalition, ShapleyGame, ShapleyPlayer, ShapleyStep
 from .ancestry import Node, ancestry_masks
 from .convergence import log_scale
 
@@ -14,7 +14,7 @@ EXAMPLES = 6  # example player orders kept for the UI
 
 # Splits the run's improvement over its best founder between islands, and separately between migration routes.
 # An individual's gain counts towards a group only if every island (or route) in its ancestry is in the group.
-def attribute_improvement(nodes: dict[str, Node], run: RunInfo) -> ShapleyAttribution:
+def attribute_improvement(nodes: dict[str, Node], run: RunInfo) -> Attribution:
     best = max if run.maximising else min
     founders = [node.fitness for node in nodes.values() if node.founder]
     if not founders:
@@ -43,7 +43,7 @@ def attribute_improvement(nodes: dict[str, Node], run: RunInfo) -> ShapleyAttrib
         listed = ", ".join(f"{reason}: {count}" for reason, count in reasons if count)
         warnings.append(f"{excluded} evaluations lack fully resolved ancestry and are excluded ({listed}).")
 
-    return ShapleyAttribution(
+    return Attribution(
         scale="log" if log else "linear",
         baseline_fitness=baseline,
         observed_best_fitness=best(node.fitness for node in nodes.values()),

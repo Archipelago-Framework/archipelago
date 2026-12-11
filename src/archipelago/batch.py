@@ -1,105 +1,22 @@
 from __future__ import annotations
 
-import math
 import time
 from collections.abc import Mapping, Sequence
 from typing import Any
 
 import numpy as np
 
-from . import analyses
-from .analyses.convergence import convergence
 from .analyses.divergence import island_divergence
-from .analyses.optima import known_optimum
 from .config import Config
 from .encoding.features import build_features
 from .errors import SchemaError
-from .models import (
-    ClusteringInfo,
-    Counts,
-    GenerationSummary,
-    IslandBest,
-    IslandEnd,
-    MigrationArrival,
-    MigrationRoute,
-    Resolved,
-    Result,
-    RunInfo,
-)
-from .records import Evaluation, parse_run
+from .models import Counts, Issues, Result, Search
+from .records import parse_run
+from .result import build_result, island_bests, pipeline, row_warnings
 from .search.grouping import majority_labels
 from .search.layout import fit, layout_info
 from .search.stages import run_stages
-from .search.state import (
-    GraphState,
-    add_edges,
-    add_migrations,
-    add_rows,
-    columns,
-    to_graph,
-)
-
-# How many malformed individual ids a warning names before it truncates.
-WARNING_ID_LIMIT = 5
-
-
-# Cast numpy scalars to Python types and non-finite floats to None.
-def _clean(value: Any) -> Any:
-    if isinstance(value, np.generic):
-        value = value.item()
-    if isinstance(value, float) and not math.isfinite(value):
-        return None
-    return value
-
-
-def clean_values(values: Mapping[str, Any]) -> dict[str, Any]:
-    return {key: _clean(value) for key, value in values.items()}
-
-
-def migration_routes(route_migrants: Mapping[tuple[int, int], int]) -> list[MigrationRoute]:
-    return [MigrationRoute(source=source, destination=destination, migrants=count) for (source, destination), count in sorted(route_migrants.items())]
-
-
-def migration_arrivals(arrivals: Sequence[tuple[int, int, int, int, int]]) -> list[MigrationArrival]:
-    return [MigrationArrival(generation=g, source=s, destination=d, migrants=m, source_generation=sent) for g, s, d, m, sent in sorted(arrivals)]
-
-
-def generation_history(summaries: Mapping[tuple[int, int], GenerationSummary]) -> list[GenerationSummary]:
-    return [summary for _, summary in sorted(summaries.items())]
-
-
-def island_ends(ends: Mapping[int, IslandEnd]) -> list[IslandEnd]:
-    return [end for _, end in sorted(ends.items())]
-
-
-# The islands' best rows that columns() picked, and the island holding the run best. evaluations[r] is graph row r.
-def island_bests(
-    state: GraphState, cols: Mapping[str, Any], evaluations: Sequence[Evaluation], summaries: Mapping[tuple[int, int], GenerationSummary]
-) -> tuple[list[IslandBest], int | None]:
-    bests = []
-    for island, row in sorted(cols["best_rows"].items()):
-        ev = evaluations[row]
-        summary = summaries.get((island, ev.generation))
-        bests.append(
-            IslandBest(
-                island_id=island,
-                fitness=float(state.row_fitness[row]),
-                individual_id=ev.individual_id,
-                generation=ev.generation,
-                evaluations=summary.evaluations_total if summary else None,
-                node=int(state.row_node[row]),
-            )
-        )
-    run_best = cols["run_best_row"]
-    return bests, evaluations[run_best].island_id if run_best is not None else None
-
-
-def row_warnings(malformed: list[str], total: int) -> list[str]:
-    if not malformed:
-        return []
-    named = ", ".join(malformed[:WARNING_ID_LIMIT])
-    more = ", ..." if len(malformed) > WARNING_ID_LIMIT else ""
-    return [f"{len(malformed)} of {total} evaluations have a malformed genome and are left out of the graph: {named}{more}"]
+from .search.state import GraphState, add_edges, add_migrations, add_rows, columns, to_graph
 
 
 # Batch mode: cluster a finished run's logs in one go, with whole-run calibration.
@@ -132,7 +49,6 @@ def _cluster_run(
 
     assignment = run_stages(features, config)
     labels = assignment.labels
-    diagnostics = {stage: clean_values(values) for stage, values in assignment.diagnostics.items()}
     hashes = [features.hashes[i] for i in usable.tolist()]
     node_labels, conflicts = majority_labels(features.islands[usable], hashes, labels[usable])
     if conflicts:
@@ -175,52 +91,40 @@ def _cluster_run(
         span[ev.island_id] = max(span.get(ev.island_id, 0), ev.eval_index + 1)
     cols = columns(state, span)
     graph = to_graph(cols)
-    bests, run_best_island = island_bests(state, cols, used, run.meta.generation_summaries)
-
-    run_info = RunInfo(
-        run_id=run.meta.run_id,
-        algorithm=run.meta.algorithm,
-        benchmark=run.meta.benchmark,
-        migration_topology=run.meta.migration_topology,
+    bests, best_island = island_bests(state, cols, used, run.meta.generation_summaries)
+    result = build_result(
+        meta=run.meta,
         islands=run.islands,
         maximising=run.meta.maximising,
-        budget_per_island=run.meta.budget_per_island,
-        stagnation_generations=run.meta.stagnation_generations,
-        known_optimum=known_optimum(run.meta),
-    )
-    result = Result(
-        run=run_info,
-        layout=layout_info(projection),
-        graph=graph,
-        separation=island_divergence(
+        search=Search(
+            graph=graph,
+            layout=layout_info(projection),
+            pipeline=pipeline(
+                config.stages,
+                Counts(
+                    evaluations=total,
+                    rows_clustered=int(usable.size),
+                    nodes=len(graph.nodes.id),
+                    faded_nodes=len(dead) - int(cols["faded"].sum()) if assignment.row_weights is not None else None,
+                ),
+                assignment.resolved,
+                assignment.diagnostics,
+                time.perf_counter() - started,
+            ),
+        ),
+        bests=bests,
+        best_island=best_island,
+        evaluations=run.evaluations,
+        pairs=run.meta.migrations,
+        divergence=lambda: island_divergence(
             features.matrix[usable],
             features.islands[usable],
             features.generations[usable],
             np.array([ev.seq for ev in used], dtype=np.int64),
             config.seed,
         ),
-        clustering=ClusteringInfo(
-            stages=config.stages,
-            counts=Counts(
-                evaluations=total,
-                rows_clustered=int(usable.size),
-                nodes=len(graph.nodes.id),
-                faded_nodes=len(dead) - int(cols["faded"].sum()) if assignment.row_weights is not None else None,
-            ),
-            resolved=Resolved(**clean_values(assignment.resolved)),
-            diagnostics=diagnostics,
-            elapsed_seconds=time.perf_counter() - started,
-        ),
-        migration_routes=migration_routes(run.meta.route_migrants),
-        migration_arrivals=migration_arrivals(run.meta.arrivals),
-        generation_history=generation_history(run.meta.generation_summaries),
-        island_ends=island_ends(run.meta.island_ends),
-        island_bests=bests,
-        run_best_island=run_best_island,
-        convergence=convergence(list(run.meta.generation_summaries.values()), run.meta.maximising, list(run.meta.island_ends.values())),
-        explainability=analyses.finish(run_info, run.evaluations, run.meta, config, bests, run.meta.migrations),
-        malformed_rows=len(malformed),
-        warnings=warnings,
+        config=config,
+        issues=Issues(malformed_rows=len(malformed), warnings=warnings),
     )
     node_label_of = dict(zip(usable.tolist(), node_labels.tolist()))
     trace = {

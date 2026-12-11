@@ -6,11 +6,11 @@ from typing import Any
 
 import pytest
 
-from archipelago import Config, Explainability, ExplainabilityAnalysisUnavailable, RunInfo, ShapleyAttribution, ShapleyGame
-from archipelago import analyses as explainability_mod
-from archipelago.analyses import ancestry as rows_mod
-from archipelago.analyses import attribution as shapley_mod
-from archipelago.analyses import finish
+from archipelago import Analyses, Attribution, Config, RunInfo, ShapleyGame, Unavailable
+from archipelago import analyses as analyses_mod
+from archipelago.analyses import ancestry as ancestry_mod
+from archipelago.analyses import attribution as attribution_mod
+from archipelago.analyses import run_analyses
 from archipelago.analyses.ancestry import build_graph
 from archipelago.analyses.attribution import attribute_improvement, shapley_values
 from archipelago.records import Evaluation, RunMeta
@@ -47,18 +47,22 @@ def evaluation(row: Row) -> Evaluation:
     )
 
 
-def analyse(rows: list[Row], maximising: bool = False) -> ShapleyAttribution | ExplainabilityAnalysisUnavailable:
+def no_divergence() -> Any:
+    raise ValueError("not part of this test")
+
+
+def analyse(rows: list[Row], maximising: bool = False) -> Attribution | Unavailable:
     meta = RunMeta(run_id="run-test", algorithm="ga", benchmark="sphere", migration_topology="ring", maximising=maximising, genome_encoding=None)
-    return finish(run_info(maximising), [evaluation(r) for r in rows], meta, Config(birch=True), [], []).shapley
+    return run_analyses(run_info(maximising), [evaluation(r) for r in rows], meta, Config(birch=True), {}, [], no_divergence).attribution
 
 
 def unavailable(rows: list[Row], maximising: bool = False) -> str:
     result = analyse(rows, maximising)
-    assert isinstance(result, ExplainabilityAnalysisUnavailable)
+    assert isinstance(result, Unavailable)
     return result.detail
 
 
-def attribute(rows: list[Row], maximising: bool = False) -> ShapleyAttribution:
+def attribute(rows: list[Row], maximising: bool = False) -> Attribution:
     return attribute_improvement(build_graph([evaluation(r) for r in rows]), run_info(maximising))
 
 
@@ -74,7 +78,7 @@ def test_parent_ids_produce_complementary_credit_without_genomes() -> None:
         row("w", 1, 1, ["b", "m"]),
     ]
     result = analyse(rows)
-    assert isinstance(result, ShapleyAttribution)
+    assert isinstance(result, Attribution)
     assert values(result.islands) == [1, 1]
     assert [player.player for player in result.routes.players] == [(0, 1)]
     assert "genome" not in result.model_dump_json()
@@ -82,14 +86,17 @@ def test_parent_ids_produce_complementary_credit_without_genomes() -> None:
 
 def test_ready_and_unavailable_results_round_trip_through_json() -> None:
     for result in (analyse([row("a", 0, 10, operator="init"), row("b", 0, 5, ["a"])]), analyse([])):
-        explainability = Explainability(
-            shapley=result,
-            attractors=ExplainabilityAnalysisUnavailable(detail="not part of this test"),
-            lineage=ExplainabilityAnalysisUnavailable(detail="not part of this test"),
-            lon=ExplainabilityAnalysisUnavailable(detail="not part of this test"),
-            migration_outcomes=ExplainabilityAnalysisUnavailable(detail="not part of this test"),
+        skipped = Unavailable(detail="not part of this test")
+        analyses = Analyses(
+            convergence=skipped,
+            divergence=skipped,
+            attribution=result,
+            lineage=skipped,
+            attractors=skipped,
+            optima=skipped,
+            migration_outcomes=skipped,
         )
-        assert Explainability.model_validate_json(explainability.model_dump_json()) == explainability
+        assert Analyses.model_validate_json(analyses.model_dump_json()) == analyses
 
 
 def test_original_input_mutation_does_not_change_lineage() -> None:
@@ -97,8 +104,8 @@ def test_original_input_mutation_does_not_change_lineage() -> None:
     evaluations = [evaluation(row("a", 0, 100, operator="init")), evaluation(child)]
     child["parent_ids"].append("not-recorded")
     meta = RunMeta(run_id="run-test", algorithm="ga", benchmark="sphere", migration_topology="ring", maximising=False, genome_encoding=None)
-    result = finish(run_info(), evaluations, meta, Config(birch=True), [], []).shapley
-    assert isinstance(result, ShapleyAttribution)
+    result = run_analyses(run_info(), evaluations, meta, Config(birch=True), {}, [], no_divergence).attribution
+    assert isinstance(result, Attribution)
     assert result.islands.full_value == 2
 
 
@@ -107,7 +114,7 @@ def test_missing_operator_does_not_invent_initial_population() -> None:
 
 
 def test_row_limit_is_unavailable(monkeypatch: pytest.MonkeyPatch) -> None:
-    monkeypatch.setattr(rows_mod, "MAX_ROWS", 3)
+    monkeypatch.setattr(ancestry_mod, "MAX_ROWS", 3)
     assert "3" in unavailable([row(str(i), 0, 10, operator="init") for i in range(4)])
 
 
@@ -121,26 +128,26 @@ def test_row_limit_is_unavailable(monkeypatch: pytest.MonkeyPatch) -> None:
     ids=["empty", "nan-fitness", "duplicate-id"],
 )
 def test_bad_lineage_is_unavailable(rows: list[Row]) -> None:
-    assert unavailable(rows).startswith("Shapley analysis unavailable: ")
+    assert unavailable(rows).startswith("Attribution unavailable: ")
 
 
 def test_unexpected_errors_are_unavailable_not_raised(monkeypatch: pytest.MonkeyPatch) -> None:
-    def broken(*_: Any) -> ShapleyAttribution:
+    def broken(*_: Any) -> Attribution:
         raise RuntimeError("bug")
 
-    monkeypatch.setattr(explainability_mod, "attribute_improvement", broken)
+    monkeypatch.setattr(analyses_mod, "attribute_improvement", broken)
     assert "bug" in unavailable([row("a", 0, 10, operator="init")])
 
 
 def test_sampling_resource_limit_is_unavailable(monkeypatch: pytest.MonkeyPatch) -> None:
-    monkeypatch.setattr(shapley_mod, "MAX_SAMPLING_WORK", 2)
+    monkeypatch.setattr(attribution_mod, "MAX_SAMPLING_WORK", 2)
     assert "work" in unavailable([row(str(i), i, 100, operator="init") for i in range(11)])
 
 
 def test_large_finite_fitness_cannot_emit_nonfinite_json() -> None:
     # The gain over the baseline (2e308) overflows to infinity.
     result = analyse([row("a", 0, -1e308, operator="init"), row("b", 0, 1e308, ["a"])], maximising=True)
-    assert isinstance(result, ExplainabilityAnalysisUnavailable)
+    assert isinstance(result, Unavailable)
     json.dumps(result.model_dump(), allow_nan=False)
 
 
@@ -298,7 +305,7 @@ def test_exact_game_lists_every_coalition_and_example_orders() -> None:
 
 
 def test_sampling_budget_rejects_large_work_and_preserves_exact_games(monkeypatch: pytest.MonkeyPatch) -> None:
-    monkeypatch.setattr(shapley_mod, "MAX_SAMPLING_WORK", 2)
+    monkeypatch.setattr(attribution_mod, "MAX_SAMPLING_WORK", 2)
     with pytest.raises(ValueError, match="work"):
         shapley_values(list(range(11)), [(1, 3), (3, 9)])
     assert values(shapley_values([0, 1], [(3, 12)])) == [6, 6]
@@ -307,7 +314,7 @@ def test_sampling_budget_rejects_large_work_and_preserves_exact_games(monkeypatc
 def test_sampled_game_reproducible_efficient_and_reports_standard_error() -> None:
     game = shapley_values(list(range(11)), [(1, 3), (3, 9)], seed=23)
     assert game == shapley_values(list(range(11)), [(1, 3), (3, 9)], seed=23)
-    assert game.sampled_orders == shapley_mod.SAMPLES
+    assert game.sampled_orders == attribution_mod.SAMPLES
     assert game.coalitions == []
     assert sum(values(game)) == pytest.approx(9)
     assert game.players[0].standard_error is not None and game.players[0].standard_error > 0

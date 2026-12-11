@@ -19,7 +19,6 @@ type Location = list[float] | list[int] | str
 @dataclass(frozen=True)
 class Representative:
     id: str
-    encoding: str
     location: Location
     episode: AttractorEpisode
 
@@ -101,7 +100,7 @@ def assign_locations(stalls: list[Stall], params: dict[str, Any], epsilon: float
     nodes: dict[str, str] = {}
     continuous: dict[str, _ContinuousGroup] = {}
     discrete: dict[tuple[str, str | tuple[int, ...]], Representative] = {}
-    for stall in sorted(stalls, key=lambda s: (s.episode.island_id, s.episode.start_eval, s.episode.incumbent_id)):
+    for stall in sorted(stalls, key=lambda s: (s.episode.island, s.episode.start_eval, s.episode.incumbent_id)):
         encoding = stall.incumbent.genome_encoding
         dimension = expected_dimension(encoding, params)
         group = continuous.get(encoding)
@@ -114,7 +113,7 @@ def assign_locations(stalls: list[Stall], params: dict[str, Any], epsilon: float
 
         episode = stall.episode
         node_id = f"attractor-node-{len(representatives)}"
-        new = Representative(node_id, encoding, location, episode)
+        new = Representative(node_id, location, episode)
         if encoding in CONTINUOUS:
             point = np.asarray(location, dtype=np.float64)
             if group is None:
@@ -135,4 +134,4 @@ def assign_locations(stalls: list[Stall], params: dict[str, Any], epsilon: float
 
 def with_location(episode: AttractorEpisode, nodes: Mapping[str, str]) -> AttractorEpisode:
     node_id = nodes.get(episode.id)
-    return episode if node_id is None else episode.model_copy(update={"node_id": node_id, "location_status": "located"})
+    return episode if node_id is None else episode.model_copy(update={"node_id": node_id})

@@ -5,7 +5,8 @@ from collections.abc import Callable, Iterable, Mapping, Sequence
 from dataclasses import dataclass
 from typing import Literal
 
-from ..models import Convergence, ConvergenceLevel, ConvergencePoint, GenerationSummary, IslandEnd
+from ..models import Convergence, ConvergenceLevel, ConvergencePoint, Unavailable
+from ..records import GenerationEndEvent, IslandEndEvent
 
 # The shares of the run's improvement whose crossing points are reported.
 CONVERGENCE_SHARES = (0.5, 0.9, 0.99, 0.999)
@@ -27,7 +28,7 @@ class _Series:
     best_so_far: list[float]
 
 
-def _series(history: Sequence[GenerationSummary]) -> list[_Series]:
+def _series(history: Sequence[GenerationEndEvent]) -> list[_Series]:
     by_island: dict[int, _Series] = {}
     for summary in sorted(history, key=lambda s: (s.island_id, s.generation)):
         if summary.best_so_far_fitness is None:
@@ -42,7 +43,7 @@ def _series(history: Sequence[GenerationSummary]) -> list[_Series]:
 # The share of all islands' generations or evaluations that came after x.
 # Each island counts from 0 to its island_end total, or to its last summary when it logged no island_end.
 # On the generation axis x is a generation index, so x + 1 generations were done by then.
-def _share_after(history: Sequence[GenerationSummary], axis: Axis, x: int, ends: Mapping[int, IslandEnd]) -> float:
+def _share_after(history: Sequence[GenerationEndEvent], axis: Axis, x: int, ends: Mapping[int, IslandEndEvent]) -> float:
     last: dict[int, int] = {}
     for summary in history:
         value = summary.generation + 1 if axis == "generation" else summary.evaluations_total
@@ -62,12 +63,12 @@ def _share_after(history: Sequence[GenerationSummary], axis: Axis, x: int, ends:
 # The first island to get its best-so-far past `threshold` (on the scale already applied), along the axis
 def _first_past(
     series: list[_Series],
-    history: Sequence[GenerationSummary],
+    history: Sequence[GenerationEndEvent],
     axis: Axis,
     threshold: float,
     scale: Callable[[float], float],
     maximising: bool,
-    ends: Mapping[int, IslandEnd],
+    ends: Mapping[int, IslandEndEvent],
 ) -> ConvergencePoint | None:
     first: tuple[int, int, float] | None = None
     for s in series:
@@ -81,17 +82,17 @@ def _first_past(
     if first is None:
         return None
     island, x, value = first
-    return ConvergencePoint(island_id=island, x=x, fitness=value, after=_share_after(history, axis, x, ends))
+    return ConvergencePoint(island=island, x=x, fitness=value, after=_share_after(history, axis, x, ends))
 
 
 # How far the run's best moved and where it crossed each share of that move.
 # The gain runs from the best of the islands' first best-so-far values to the best of all of them.
 # ends are the islands' island_end events, which say where each island's search really ended.
-def convergence(history: Sequence[GenerationSummary], maximising: bool, ends: Sequence[IslandEnd] = ()) -> Convergence | None:
+def convergence(history: Sequence[GenerationEndEvent], maximising: bool, ends: Sequence[IslandEndEvent] = ()) -> Convergence | Unavailable:
     series = _series(history)
     by_island = {end.island_id: end for end in ends}
     if not series:
-        return None
+        return Unavailable(detail="Convergence unavailable: the logs have no generation summaries with a best-so-far fitness")
 
     def pick(values: list[float]) -> float:
         return max(values) if maximising else min(values)

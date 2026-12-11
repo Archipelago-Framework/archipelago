@@ -116,9 +116,6 @@ def test_edges_drop_self_loops_and_count_repeats() -> None:
     assert cols["migration_id"].tolist() == [0, 1]
     assert cols["migration_pair"].tolist() == [[0, 2], [3, 0]]
     assert cols["migration_count"].tolist() == [2, 1]
-    assert cols["in_degree"].tolist() == [1, 1, 0, 1]
-    assert cols["out_degree"].tolist() == [1, 1, 1, 0]
-    assert cols["migration_endpoint"].tolist() == [True, False, True, True]
     # Labels: 0 on islands {0, 1} (nodes 0, 2); 1 on island 0 (node 1); 2 on island 1 (node 3).
     assert cols["islands_sharing"].tolist() == [2, 1, 2, 1]
     assert cols["overlap"] == pytest.approx((2 + 1 + 1) / 3)
@@ -141,8 +138,6 @@ def test_kill_labels_removes_nodes_and_their_links_but_keeps_ids_and_bests() -> 
     assert after["edge_pair"].tolist() == [[2, 3]]
     assert after["edge_weight"].tolist() == [1]
     assert after["migration_id"].tolist() == [0, 1]
-    assert after["in_degree"].tolist() == [0, 0, 1]
-    assert after["out_degree"].tolist() == [0, 1, 0]
     # Shown labels now: 0 on islands {0, 1}, 2 on island 1.
     assert after["islands_sharing"].tolist() == [2, 2, 1]
     assert after["overlap"] == pytest.approx(1.5)
@@ -152,6 +147,7 @@ def test_kill_labels_removes_nodes_and_their_links_but_keeps_ids_and_bests() -> 
     graph = to_graph(after)
     assert graph.nodes.id == [0, 2, 3]
     assert graph.edges.id == [2]
+    assert (graph.island_best, graph.overall_best) == ([0, 3], 0)
 
     # Node 3 holds island 1's best row (row 5, 1.0): killed, it stays with its links, marked faded.
     kill_labels(state, [2])

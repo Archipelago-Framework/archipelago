@@ -7,7 +7,7 @@ from typing import Any
 import pytest
 from conftest import SyntheticRun, apply_delta, assert_view_matches, make_run, new_view
 
-from archipelago import AttractorAnalysis, ClusterStream, Config, ExplainabilityAnalysisUnavailable, Result, ShapleyAttribution, Update, cluster_run
+from archipelago import Attractors, Attribution, ClusterStream, Config, Result, Unavailable, Update, cluster_run
 
 STREAM_CONFIG = {"lsh": True, "birch": True, "denstream": True}
 
@@ -27,30 +27,34 @@ def no_non_finite(text: str) -> dict[str, Any]:
 @pytest.mark.parametrize("stages", [{"lsh": True, "birch": True}, {"birch": True}, {"denstream": True, "birch": True}])
 def test_cluster_run_invariants(run: SyntheticRun, stages: dict[str, bool]) -> None:
     result = cluster_run(run.rows, run.events, Config(**stages))
-    graph = result.graph
+    graph = result.search.graph
     nodes = graph.nodes
-    assert result.clustering.counts.evaluations == 300 and result.clustering.counts.rows_clustered == 300
+    counts = result.search.pipeline.counts
+    assert counts.evaluations == 300 and counts.rows_clustered == 300
     if "denstream" in stages:
         assert sum(nodes.visits) <= 300
-        assert result.clustering.counts.faded_nodes is not None
+        assert counts.faded_nodes is not None
     else:
         assert sum(nodes.visits) == 300
-        assert result.clustering.counts.faded_nodes is None
-    assert result.clustering.counts.nodes == len(nodes.id)
-    for island_best in result.island_bests:
-        island_rows = [r for r in run.rows if r["island_id"] == island_best.island_id]
+        assert counts.faded_nodes is None
+    assert counts.nodes == len(nodes.id)
+    assert [island.island for island in result.islands] == result.run.islands == [0, 1, 2]
+    bests = {island.island: island.best for island in result.islands if island.best is not None}
+    for island, best in bests.items():
+        island_rows = [r for r in run.rows if r["island_id"] == island]
         lowest = min(r["fitness"] for r in island_rows)
         first = min((r for r in island_rows if r["fitness"] == lowest), key=lambda r: r["eval_index"])
-        assert (island_best.fitness, island_best.individual_id, island_best.generation) == (lowest, first["individual_id"], first["generation"])
-    assert [b.island_id for b in result.island_bests] == [0, 1, 2]
-    flagged = {n for n, flag in zip(nodes.id, nodes.island_best) if flag}
-    assert flagged == {b.node for b in result.island_bests}
-    assert {n for n, faded in zip(nodes.id, nodes.faded) if faded} <= flagged
-    # Fitness is the sphere function, so the run best is the lowest island best; its node holds that best_fitness.
-    run_best = next(b for b in result.island_bests if b.island_id == result.run_best_island)
-    assert run_best.fitness == min(b.fitness for b in result.island_bests)
-    assert [n for n, flag in zip(nodes.id, nodes.overall_best) if flag] == [run_best.node]
-    assert all(nodes.best_fitness[nodes.id.index(b.node)] == b.fitness for b in result.island_bests)
+        assert (best.fitness, best.individual_id, best.generation) == (lowest, first["individual_id"], first["generation"])
+    assert list(bests) == [0, 1, 2]
+    # Each island's best node is on that island and holds its best fitness.
+    best_node = {nodes.island[nodes.id.index(node)]: node for node in graph.island_best}
+    assert set(best_node) == set(bests)
+    assert all(nodes.best_fitness[nodes.id.index(best_node[island])] == best.fitness for island, best in bests.items())
+    assert {n for n, faded in zip(nodes.id, nodes.faded) if faded} <= set(graph.island_best)
+    # Fitness is the sphere function, so the run best is the lowest island best.
+    assert result.run.best_island is not None
+    assert bests[result.run.best_island].fitness == min(b.fitness for b in bests.values())
+    assert graph.overall_best == best_node[result.run.best_island]
     live = set(nodes.id)
     assert nodes.id == sorted(live)
     assert all(s in live and t in live and s != t for s, t in zip(graph.edges.source, graph.edges.target))
@@ -101,17 +105,14 @@ def streamed(run: SyntheticRun) -> dict[str, tuple[list[Update], Result]]:
 
 def scrubbed(result: Result) -> dict[str, Any]:
     dump = result.model_dump()
-    dump["clustering"]["elapsed_seconds"] = 0.0
-    attractors = dump["explainability"]["attractors"]
-    if attractors["status"] == "ready":
-        attractors["elapsed_seconds"] = 0.0
+    dump["search"]["pipeline"]["elapsed_seconds"] = 0.0
     return dump
 
 
 def test_stream_result_is_independent_of_chunking_interleaving_and_redelivery(streamed: dict[str, tuple[list[Update], Result]]) -> None:
     (updates_a, a), (_updates_b, b) = streamed["a"], streamed["b"]
     assert any(u.status == "warming_up" for u in updates_a) and updates_a[-1].status == "live"
-    assert a.clustering.counts.evaluations == 300
+    assert a.search.pipeline.counts.evaluations == 300
     assert scrubbed(a) == scrubbed(b)
     no_non_finite(a.model_dump_json())
 
@@ -123,22 +124,24 @@ def test_batch_and_stream_count_each_migrant_once(run: SyntheticRun, streamed: d
     arrivals = [(g, (d + 1) % 3, d, 1, g - 1) for g in (5, 8) for d in range(3)]
     batch = cluster_run(run.rows, run.events, STREAM_CONFIG)
     for result in (batch, *(result for _, result in streamed.values())):
-        assert [(r.source, r.destination, r.migrants) for r in result.migration_routes] == expected
-        assert [(a.generation, a.source, a.destination, a.migrants, a.source_generation) for a in result.migration_arrivals] == sorted(arrivals)
+        deliveries = result.migration.deliveries
+        assert [(r.source, r.target, r.migrants) for r in result.migration.routes] == expected
+        columns = (deliveries.generation, deliveries.source, deliveries.target, deliveries.migrants, deliveries.source_generation)
+        assert list(zip(*columns)) == sorted(arrivals)
 
 
 def test_batch_and_stream_give_the_same_attribution(run: SyntheticRun, streamed: dict[str, tuple[list[Update], Result]]) -> None:
-    batch = cluster_run(run.rows, run.events, STREAM_CONFIG).explainability.shapley
-    assert isinstance(batch, ShapleyAttribution)
+    batch = cluster_run(run.rows, run.events, STREAM_CONFIG).analyses.attribution
+    assert isinstance(batch, Attribution)
     assert batch.coverage.supported == batch.coverage.evaluations == 300
     assert batch.routes.players
     for _, result in streamed.values():
-        assert result.explainability.shapley == batch
+        assert result.analyses.attribution == batch
 
 
-def _attractors(result: Result) -> AttractorAnalysis:
-    analysis = result.explainability.attractors
-    assert isinstance(analysis, AttractorAnalysis), analysis
+def _attractors(result: Result) -> Attractors:
+    analysis = result.analyses.attractors
+    assert isinstance(analysis, Attractors), analysis
     return analysis
 
 
@@ -155,14 +158,14 @@ def test_batch_and_stream_compute_the_same_attractors_across_clustering_settings
     batch_config = Config(birch=True, attractors=settings)
     stream_config = Config(**STREAM_CONFIG, denstream_half_life=0.1, attractors=settings)
     batch = _attractors(cluster_run(run.rows, run.events, batch_config))
-    assert batch.summary.completed_count > 0 and batch.summary.censored_count > 0 and batch.edges
+    assert {episode.status for episode in batch.episodes} == {"completed", "censored"} and batch.edges
     assert batch.coverage.complete
-    expected = batch.model_dump(exclude={"elapsed_seconds"})
+    expected = batch.model_dump()
     for order, size, redeliver in (([0, 1, 2], 20, 0), ([2, 0, 1], 13, 4)):
         updates, result = stream_through(run, order, size, redeliver, stream_config)
-        assert all("explainability" not in update.model_dump() for update in updates)
-        assert _attractors(result).model_dump(exclude={"elapsed_seconds"}) == expected
-        assert Result.model_validate_json(result.model_dump_json()).explainability.attractors == result.explainability.attractors
+        assert all("analyses" not in update.model_dump() for update in updates)
+        assert _attractors(result).model_dump() == expected
+        assert Result.model_validate_json(result.model_dump_json()).analyses.attractors == result.analyses.attractors
 
 
 def test_stream_uses_final_direction_and_releases_remaining_rows_for_attractors(monkeypatch: pytest.MonkeyPatch) -> None:
@@ -176,14 +179,14 @@ def test_stream_uses_final_direction_and_releases_remaining_rows_for_attractors(
 
     stream = ClusterStream(config)
     update = stream.cluster(run.rows, run.start)
-    assert update.status == "live" and update.clustering.counts.evaluations < len(run.rows)
+    assert update.status == "live" and update.search.pipeline.counts.evaluations < len(run.rows)
     stream.cluster([], directional_events)
     result = _attractors(stream.finish())
     batch = _attractors(cluster_run(run.rows, [*run.start, *directional_events], config))
 
-    assert result.maximising
+    # Stalls at 1, then 2, then 3 are improvements only when maximising, the direction logged after warm-up.
     assert [(episode.incumbent_fitness, episode.gap_evaluations) for episode in result.episodes] == [(1, 2), (2, 2), (3, 2)] * 2
-    assert result.model_dump(exclude={"elapsed_seconds"}) == batch.model_dump(exclude={"elapsed_seconds"})
+    assert result == batch
 
 
 @pytest.mark.parametrize("streaming", [False, True])
@@ -197,19 +200,20 @@ def test_malformed_incumbent_changes_stall_history_in_both_modes(streaming: bool
     result = _attractor_result(run, config, streaming)
     analysed = _attractors(result)
 
-    assert result.malformed_rows == analysed.coverage.unlocated_episodes == 1
-    assert isinstance(result.explainability.shapley, ShapleyAttribution)
+    assert result.issues.malformed_rows == analysed.coverage.unlocated_episodes == 1
+    assert isinstance(result.analyses.attribution, Attribution)
     a, missing, c = analysed.episodes
     assert (a.end_eval, a.escape_id) == (3, unreadable["individual_id"])
     assert (missing.start_eval, missing.end_eval, missing.incumbent_fitness, missing.node_id) == (3, 5, 9, None)
-    assert [(t.source_episode_id, t.target_episode_id) for t in analysed.transitions] == [(a.id, missing.id), (missing.id, c.id)]
+    # Both transitions pass through the unlocated episode, so the located ones on either side get no edge.
+    assert a.node_id is not None and c.node_id is not None
     assert analysed.edges == []
     assert not analysed.coverage.complete
 
 
 @pytest.mark.parametrize("streaming", [False, True])
-@pytest.mark.parametrize(("function", "field"), [("attribute_improvement", "shapley"), ("analyse_attractors", "attractors")])
-def test_explainability_analysis_failures_are_independent(streaming: bool, function: str, field: str, monkeypatch: pytest.MonkeyPatch) -> None:
+@pytest.mark.parametrize(("function", "field"), [("attribute_improvement", "attribution"), ("analyse_attractors", "attractors")])
+def test_analysis_failures_are_independent(streaming: bool, function: str, field: str, monkeypatch: pytest.MonkeyPatch) -> None:
     def broken(*args, **kwargs):
         raise RuntimeError("test failure")
 
@@ -218,13 +222,13 @@ def test_explainability_analysis_failures_are_independent(streaming: bool, funct
     config = Config(birch=True, attractors={"min_stall_evaluations": 2})
     result = _attractor_result(run, config, streaming)
 
-    assert result.graph.nodes.id
-    unavailable = getattr(result.explainability, field)
-    assert isinstance(unavailable, ExplainabilityAnalysisUnavailable) and "test failure" in unavailable.detail
-    if field == "shapley":
-        assert isinstance(result.explainability.attractors, AttractorAnalysis)
+    assert result.search.graph.nodes.id
+    unavailable = getattr(result.analyses, field)
+    assert isinstance(unavailable, Unavailable) and "test failure" in unavailable.detail
+    if field == "attribution":
+        assert isinstance(result.analyses.attractors, Attractors)
     else:
-        assert isinstance(result.explainability.shapley, ShapleyAttribution)
+        assert isinstance(result.analyses.attribution, Attribution)
 
 
 @pytest.mark.parametrize("streaming", [False, True])
@@ -235,8 +239,8 @@ def test_attractors_distinguish_a_valid_empty_result_from_an_invalid_run(streami
     assert empty.status == "ready" and empty.episodes == [] and empty.coverage.complete
 
     run.rows.pop(1)
-    invalid = _attractor_result(run, config, streaming).explainability.attractors
-    assert isinstance(invalid, ExplainabilityAnalysisUnavailable) and "Expected evaluation index 1" in invalid.detail
+    invalid = _attractor_result(run, config, streaming).analyses.attractors
+    assert isinstance(invalid, Unavailable) and "Expected evaluation index 1" in invalid.detail
 
 
 @pytest.mark.parametrize("streaming", [False, True])
@@ -261,29 +265,29 @@ def test_attractor_resource_limits_return_unavailable_without_losing_other_resul
 
     config = Config(birch=True, attractors={"min_stall_evaluations": 1})
     accepted = _attractors(_attractor_result(run_with_improvements(3), config, streaming))
-    assert accepted.summary.episode_count == 2
+    assert len(accepted.episodes) == 2
     oversized = _attractor_result(run_with_improvements(4), config, streaming)
-    unavailable = oversized.explainability.attractors
-    assert isinstance(unavailable, ExplainabilityAnalysisUnavailable) and message in unavailable.detail
-    assert isinstance(oversized.explainability.shapley, ShapleyAttribution) and oversized.graph.nodes.id
+    unavailable = oversized.analyses.attractors
+    assert isinstance(unavailable, Unavailable) and message in unavailable.detail
+    assert isinstance(oversized.analyses.attribution, Attribution) and oversized.search.graph.nodes.id
 
 
 def test_batch_and_stream_give_the_same_generation_history(run: SyntheticRun, streamed: dict[str, tuple[list[Update], Result]]) -> None:
-    batch = cluster_run(run.rows, run.events, STREAM_CONFIG).generation_history
-    assert [(s.island_id, s.generation, s.best_fitness) for s in batch] == [(0, 9, 0.0), (1, 9, 1.0), (2, 9, 2.0)]
+    batch = cluster_run(run.rows, run.events, STREAM_CONFIG).history
+    assert list(zip(batch.island, batch.generation, batch.best)) == [(0, 9, 0.0), (1, 9, 1.0), (2, 9, 2.0)]
     for _, result in streamed.values():
-        assert result.generation_history == batch
+        assert result.history == batch
 
 
 def test_batch_and_stream_give_the_same_island_ends(run: SyntheticRun, streamed: dict[str, tuple[list[Update], Result]]) -> None:
-    batch = cluster_run(run.rows, run.events, STREAM_CONFIG).island_ends
-    assert [(end.island_id, end.termination_reason, end.generations_since_improvement) for end in batch] == [
-        (0, "stagnation", 0),
-        (1, "stagnation", 1),
-        (2, "stagnation", 2),
+    batch = [island.end for island in cluster_run(run.rows, run.events, STREAM_CONFIG).islands]
+    assert [(end.reason, end.generations, end.evaluations, end.since_improvement) for end in batch if end is not None] == [
+        ("stagnation", 10, 100, 0),
+        ("stagnation", 10, 100, 1),
+        ("stagnation", 10, 100, 2),
     ]
     for _, result in streamed.values():
-        assert result.island_ends == batch
+        assert [island.end for island in result.islands] == batch
 
 
 def test_applying_all_updates_reproduces_the_final_graph(streamed: dict[str, tuple[list[Update], Result]]) -> None:
@@ -291,25 +295,22 @@ def test_applying_all_updates_reproduces_the_final_graph(streamed: dict[str, tup
         view = new_view()
         for update in updates:
             if update.status == "live":
-                apply_delta(view, update.graph)
+                apply_delta(view, update.search.graph)
         # Positions are not compared: finish() refits the layout on every row, which live updates
         # cannot know about. Everything else is exact (percentile and weight within tolerance).
-        assert_view_matches(view, result.graph, skip=("x", "y", "z"))
+        assert_view_matches(view, result.search.graph, skip=("x", "y", "z"))
         assert all(-1.0 <= view.nodes[n][axis] <= 1.0 for n in view.nodes for axis in "xyz")
 
 
 def test_batch_and_stream_pick_the_same_bests_and_convergence(run: SyntheticRun, streamed: dict[str, tuple[list[Update], Result]]) -> None:
     batch = cluster_run(run.rows, run.events, STREAM_CONFIG)
-    assert batch.run_best_island is not None
+    assert batch.run.best_island is not None
 
     # Node ids depend on how each mode clustered, so only the evaluations are compared.
-    def picks(result: Result) -> list[tuple]:
-        return [(b.island_id, b.fitness, b.individual_id, b.generation, b.evaluations) for b in result.island_bests]
-
     for _, result in streamed.values():
-        assert picks(result) == picks(batch)
-        assert result.run_best_island == batch.run_best_island
-        assert result.convergence == batch.convergence
+        assert [island.best for island in result.islands] == [island.best for island in batch.islands]
+        assert result.run.best_island == batch.run.best_island
+        assert result.analyses.convergence == batch.analyses.convergence
 
 
 def test_live_updates_carry_the_direction_and_route_totals(streamed: dict[str, tuple[list[Update], Result]]) -> None:
@@ -317,9 +318,9 @@ def test_live_updates_carry_the_direction_and_route_totals(streamed: dict[str, t
         assert all(u.maximising is None for u in updates if u.status == "warming_up")
         assert all(u.maximising is False for u in updates if u.status == "live")
         # Totals only grow, and the last update has every migrant the result counts.
-        totals = [sum(r.migrants for r in u.migration_routes) for u in updates]
+        totals = [sum(r.migrants for r in u.migration.routes) for u in updates]
         assert totals == sorted(totals)
-        assert updates[-1].migration_routes == result.migration_routes
+        assert updates[-1].migration.routes == result.migration.routes
 
 
 @pytest.mark.parametrize("streaming", [False, True])
@@ -334,6 +335,6 @@ def test_non_finite_genome_is_a_malformed_row_not_a_failed_run(streaming: bool) 
         result = stream.finish()
     else:
         result = cluster_run(run.rows, run.events, config)
-    assert result.malformed_rows == 1
-    assert bad["individual_id"] in result.warnings[0]
+    assert result.issues.malformed_rows == 1
+    assert bad["individual_id"] in result.issues.warnings[0]
     no_non_finite(result.model_dump_json())

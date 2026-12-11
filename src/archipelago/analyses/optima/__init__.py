@@ -10,14 +10,14 @@ from typing import Any
 import numpy as np
 
 from ...models import (
-    ExplainabilityAnalysisUnavailable,
     IslandBasin,
     IslandDepth,
     IslandPaths,
-    LonAnalysis,
+    Optima,
     PathMigration,
     ReferenceLon,
     ReferenceOptimum,
+    Unavailable,
 )
 from ...records import Evaluation, RunMeta
 from ..migration_outcomes import leader_responses
@@ -169,8 +169,10 @@ def _reference(snapshot_key: str, target: float | None) -> ReferenceLon:
     coords = spring_layout(len(nodes), [(index[a], index[b]) for a, b in links])
     ids = {node: _short_id(problem, node) for node in nodes}
     return ReferenceLon(
-        method=f"{problem.method} · {problem.starts} starts · a chain stops after {PATIENCE} failed kicks in a row (cap {MAX_KICKS})",
+        method=problem.method,
+        starts=problem.starts,
         patience=PATIENCE,
+        kick_cap=MAX_KICKS,
         capped=capped,
         optima=[
             ReferenceOptimum(
@@ -210,12 +212,12 @@ def _resolve(meta: RunMeta, rows: list[Evaluation]) -> tuple[Problem, str, float
 
 
 # The landscape view of a run: a reference LON of its problem, and the basins its island leaders sat in.
-def build_lon(meta: RunMeta, evaluations: Iterable[Evaluation], pairs: Iterable[tuple[str, str]]) -> LonAnalysis | ExplainabilityAnalysisUnavailable:
+def build_optima(meta: RunMeta, evaluations: Iterable[Evaluation], pairs: Iterable[tuple[str, str]]) -> Optima | Unavailable:
     rows = sorted((row for row in evaluations if isfinite(row.fitness)), key=lambda row: (row.island_id, row.eval_index, row.seq))
     pairs = tuple(dict.fromkeys(pairs))
     resolved = _resolve(meta, rows)
     if isinstance(resolved, str):
-        return ExplainabilityAnalysisUnavailable(detail=f"LON analysis unavailable: {resolved}")
+        return Unavailable(detail=f"Optima analysis unavailable: {resolved}")
     problem, snapshot_key, target = resolved
     reference = _reference(snapshot_key, target)
     better = _better(problem.maximising)
@@ -303,4 +305,4 @@ def build_lon(meta: RunMeta, evaluations: Iterable[Evaluation], pairs: Iterable[
         )
         for island, node in sorted(deepest.items())
     ]
-    return LonAnalysis(problem=problem.name, target=target, reference=reference, paths=paths, depths=depths)
+    return Optima(problem=problem.name, target=target, reference=reference, paths=paths, depths=depths)

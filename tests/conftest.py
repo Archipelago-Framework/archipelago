@@ -10,8 +10,8 @@ import numpy as np
 from archipelago.analyses.attractors.episodes import detect_episodes
 from archipelago.analyses.attractors.locations import Representative, assign_locations, with_location
 from archipelago.config import DRIFT_TOLERANCE, WEIGHT_TOLERANCE, AttractorConfig
-from archipelago.models import AttractorEpisode, Graph, GraphDelta, IslandEnd
-from archipelago.records import Evaluation, RunMeta
+from archipelago.models import AttractorEpisode, Graph, GraphDelta
+from archipelago.records import Evaluation, IslandEndEvent, RunMeta
 from archipelago.search.state import GraphState, add_rows
 
 # island, label, eval_index, fitness, genome hash
@@ -106,10 +106,7 @@ EXACT_NODE_FIELDS = (
     "progress",
     "first_eval",
     "last_eval",
-    "in_degree",
-    "out_degree",
     "islands_sharing",
-    "migration_endpoint",
     "faded",
     "genome_hash",
 )
@@ -128,9 +125,8 @@ def assert_view_matches(view: View, graph: Graph, skip: tuple[str, ...] = ()) ->
         assert abs(seen["fitness_percentile"] - nodes.fitness_percentile[position]) <= DRIFT_TOLERANCE, node
         if nodes.weight is not None:
             assert abs(seen["weight"] - nodes.weight[position]) <= WEIGHT_TOLERANCE * abs(seen["weight"]) + 1e-15, node
-    assert view.island_best == {n for n, flag in zip(nodes.id, nodes.island_best) if flag}
-    best = [n for n, flag in zip(nodes.id, nodes.overall_best) if flag]
-    assert view.overall_best == (best[0] if best else None)
+    assert view.island_best == set(graph.island_best)
+    assert view.overall_best == graph.overall_best
     edges = graph.edges
     assert view.edges == {i: (s, t, w) for i, s, t, w in zip(edges.id, edges.source, edges.target, edges.weight)}
     moves = graph.migrations
@@ -292,7 +288,7 @@ def attractor_metadata(*sizes: int, maximising: bool = False) -> RunMeta:
         "real_vector",
         started_islands=tuple(range(len(sizes))),
         island_ends={
-            island: IslandEnd(island_id=island, termination_reason="max_evaluations", generations_completed=0, evaluations_total=size)
+            island: IslandEndEvent(island_id=island, termination_reason="max_evaluations", generations_completed=0, evaluations_total=size)
             for island, size in enumerate(sizes)
         },
         objective_direction_recorded=True,

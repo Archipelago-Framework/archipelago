@@ -7,11 +7,7 @@ from typing import Any
 
 import numpy as np
 
-from . import analyses
-from .analyses.convergence import convergence
 from .analyses.divergence import island_divergence
-from .analyses.optima import known_optimum
-from .batch import clean_values, generation_history, island_bests, island_ends, migration_arrivals, migration_routes, row_warnings
 from .config import (
     CALIBRATION_SAMPLE_SIZE,
     CHECKPOINT_FACTOR,
@@ -33,20 +29,23 @@ from .encoding.features import (
 )
 from .errors import ClusteringError, SchemaError, UnsupportedEncoding
 from .models import (
-    ClusteringInfo,
     Counts,
+    Divergence,
     EdgeChanges,
     Edges,
     GraphDelta,
+    Issues,
     MigrationChanges,
+    MigrationDelta,
     Migrations,
     NodeChanges,
     Nodes,
     PercentileChanges,
+    Pipeline,
     Resolved,
     Result,
-    RunInfo,
-    Separation,
+    Search,
+    SearchDelta,
     Update,
     WeightChanges,
 )
@@ -60,6 +59,7 @@ from .records import (
     parse_row,
     run_meta,
 )
+from .result import build_result, island_bests, migration_routes, pipeline, row_warnings
 from .search.delta import Sent, diff
 from .search.layout import Projection, fit, layout_info, transform
 from .search.stages.birch import StreamBirch
@@ -207,36 +207,21 @@ class ClusterStream:
         self._set_weights()
         cols = columns(self._state, self._span)
         graph = to_graph(cols)
-        bests, run_best_island = island_bests(self._state, cols, self._row_evaluations(), meta.generation_summaries)
+        bests, best_island = island_bests(self._state, cols, self._row_evaluations(), meta.generation_summaries)
         self._finished = True
         self._elapsed += time.perf_counter() - started
-        run_info = RunInfo(
-            run_id=meta.run_id,
-            algorithm=meta.algorithm,
-            benchmark=meta.benchmark,
-            migration_topology=meta.migration_topology,
+        return build_result(
+            meta=meta,
             islands=sorted(set(meta.started_islands) | set(self._span)),
             maximising=self._maximising if self._warmed else meta.maximising,
-            budget_per_island=meta.budget_per_island,
-            stagnation_generations=meta.stagnation_generations,
-            known_optimum=known_optimum(meta),
-        )
-        return Result(
-            run=run_info,
-            layout=layout_info(self._projection),
-            graph=graph,
-            separation=self._separation(),
-            clustering=self._info(diagnostics, len(graph.nodes.id)),
-            migration_routes=migration_routes(meta.route_migrants),
-            migration_arrivals=migration_arrivals(meta.arrivals),
-            generation_history=generation_history(meta.generation_summaries),
-            island_ends=island_ends(meta.island_ends),
-            island_bests=bests,
-            run_best_island=run_best_island,
-            convergence=convergence(list(meta.generation_summaries.values()), run_info.maximising, list(meta.island_ends.values())),
-            explainability=analyses.finish(run_info, self._released, meta, self.config, bests, self._pairs),
-            malformed_rows=len(self._malformed),
-            warnings=self._warnings(),
+            search=Search(graph=graph, layout=layout_info(self._projection), pipeline=self._pipeline(diagnostics, len(graph.nodes.id))),
+            bests=bests,
+            best_island=best_island,
+            evaluations=self._released,
+            pairs=self._pairs,
+            divergence=self._divergence,
+            config=self.config,
+            issues=self._issues(),
         )
 
     # --- ingest and release ---
@@ -568,7 +553,7 @@ class ClusterStream:
     def _row_evaluations(self) -> list[Evaluation]:
         return [self._released[i] for i in self._row_release]
 
-    def _separation(self) -> Separation:
+    def _divergence(self) -> Divergence:
         evs = self._row_evaluations()
         matrix = self._store.rows if self._store is not None else np.zeros((0, 0))
         return island_divergence(
@@ -587,24 +572,19 @@ class ClusterStream:
             out["birch"] = self._birch.diagnostics()
         if self._den is not None:
             out["denstream"] = self._den.diagnostics(final)
-        return {stage: clean_values(values) for stage, values in out.items()}
+        return out
 
-    def _info(self, diagnostics: dict[str, dict[str, Any]], nodes: int) -> ClusteringInfo:
-        return ClusteringInfo(
-            stages=self.config.stages,
-            counts=Counts(
-                evaluations=len(self._released),
-                rows_clustered=self._store.count if self._store is not None else 0,
-                nodes=nodes,
-                faded_nodes=(self._state.nodes - nodes if self._state is not None else 0) if self.config.denstream else None,
-            ),
-            resolved=Resolved(**clean_values(self._resolved)),
-            diagnostics=diagnostics,
-            elapsed_seconds=self._elapsed,
+    def _pipeline(self, diagnostics: dict[str, dict[str, Any]], nodes: int) -> Pipeline:
+        counts = Counts(
+            evaluations=len(self._released),
+            rows_clustered=self._store.count if self._store is not None else 0,
+            nodes=nodes,
+            faded_nodes=(self._state.nodes - nodes if self._state is not None else 0) if self.config.denstream else None,
         )
+        return pipeline(self.config.stages, counts, self._resolved, diagnostics, self._elapsed)
 
-    def _warnings(self) -> list[str]:
-        return row_warnings(self._malformed, len(self._released))
+    def _issues(self) -> Issues:
+        return Issues(malformed_rows=len(self._malformed), warnings=row_warnings(self._malformed, len(self._released)))
 
     def _update(self, started: float) -> Update:
         if not self._warmed or self._state is None:
@@ -612,12 +592,9 @@ class ClusterStream:
             return Update.model_construct(
                 status="warming_up",
                 maximising=None,
-                migration_routes=migration_routes(self._log.route_migrants),
-                layout=None,
-                clustering=self._info({}, 0),
-                malformed_rows=len(self._malformed),
-                warnings=self._warnings(),
-                graph=_empty_delta(self.config.denstream),
+                search=SearchDelta.model_construct(graph=_empty_delta(self.config.denstream), layout=None, pipeline=self._pipeline({}, 0)),
+                migration=MigrationDelta(routes=migration_routes(self._log.route_migrants)),
+                issues=self._issues(),
             )
         self._set_weights()
         state = self._state
@@ -632,12 +609,13 @@ class ClusterStream:
         return Update.model_construct(
             status="live",
             maximising=self._maximising,
-            migration_routes=migration_routes(self._log.route_migrants),
-            layout=layout_info(self._projection) if refit else None,
-            clustering=self._info(diagnostics, int(cols["id"].size)),
-            malformed_rows=len(self._malformed),
-            warnings=self._warnings(),
-            graph=delta,
+            search=SearchDelta.model_construct(
+                graph=delta,
+                layout=layout_info(self._projection) if refit else None,
+                pipeline=self._pipeline(diagnostics, int(cols["id"].size)),
+            ),
+            migration=MigrationDelta(routes=migration_routes(self._log.route_migrants)),
+            issues=self._issues(),
         )
 
     # Private, for the verification scripts: per-row labels and placements, the calibration

@@ -39,8 +39,8 @@ def test_seed_boundaries_work_in_both_modes(seed: int, streaming: bool) -> None:
     else:
         result = cluster_run(run.rows, run.events, config)
 
-    assert result.clustering.counts.rows_clustered == 20
-    assert result.clustering.counts.nodes > 0
+    assert result.search.pipeline.counts.rows_clustered == 20
+    assert result.search.pipeline.counts.nodes > 0
 
 
 @pytest.mark.parametrize(

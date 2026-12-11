@@ -30,7 +30,7 @@ def test_original_axes_keep_positions_in_benchmark_units(encoding, genomes, coor
 
     assert positions == coords
     assert (info.method, info.x_axis, info.y_axis, info.original_dimension) == ("original", "x1", y_axis, dimension)
-    assert (info.normalisation, info.representation) == ("raw-units", encoding)
+    assert info.normalisation == "raw-units"
     assert info.variance_kept is None
 
 
@@ -56,25 +56,25 @@ def test_high_dimensional_layout_fits_bounded_positions_once_with_pca_at_uniform
     span = projection.span[:2]
     assert np.allclose(positions, expected[:, :2] * span / span.max())
     assert (info.method, info.x_axis, info.y_axis) == ("pca", "PCA 1", "PCA 2")
-    assert (info.original_dimension, info.normalisation, info.seed) == (4, "benchmark-bounds", 5)
+    assert (info.original_dimension, info.normalisation) == (4, "benchmark-bounds")
     assert info.variance_kept == projection.variance_kept_2d
     assert layout.build_layout(representatives, "real_vector_sigma", params, seed=5) == (info, positions)
 
 
 @pytest.mark.parametrize(
-    ("encoding", "genomes", "method", "metric", "dimension"),
+    ("encoding", "genomes", "method", "dimension"),
     [
-        ("bitstring", [[0, 1, 1], [1, 1, 0]], "pca", "hamming", 3),
-        ("permutation", [[0, 1, 2, 3], [0, 2, 1, 3]], "mds", "jaccard", 4),
-        ("expression_tree", ["add(x,1)", "mul(x,2)"], "mds", "jaccard", None),
+        ("bitstring", [[0, 1, 1], [1, 1, 0]], "pca", 3),
+        ("permutation", [[0, 1, 2, 3], [0, 2, 1, 3]], "mds", 4),
+        ("expression_tree", ["add(x,1)", "mul(x,2)"], "mds", None),
     ],
 )
-def test_discrete_layout_uses_the_existing_representation_feature_metric(encoding, genomes, method, metric, dimension) -> None:
+def test_discrete_layout_uses_the_existing_representation_feature_metric(encoding, genomes, method, dimension) -> None:
     representatives = _representatives(encoding, genomes, {})
     info, positions = layout.build_layout(representatives, encoding, {}, seed=17)
     assert len(positions) == 2 and positions[0] != positions[1]
     assert np.isfinite(positions).all()
-    assert (info.method, info.feature_metric, info.original_dimension, info.representation) == (method, metric, dimension, encoding)
+    assert (info.method, info.original_dimension) == (method, dimension)
     assert info.normalisation == "feature-adapter"
 
 
@@ -89,7 +89,7 @@ def test_projected_empty_single_and_identical_features_have_finite_layouts(monke
 
     representatives = _representatives("real_vector", [[1.0, 2.0, 3.0]], {})
     single, one = layout.build_layout(representatives, "real_vector", {}, seed=0)
-    assert (single.method, single.representation, single.original_dimension, one) == ("pca", "real_vector", 3, [(0.0, 0.0)])
+    assert (single.method, single.original_dimension, one) == ("pca", 3, [(0.0, 0.0)])
 
     # A rotated tour has a distinct decoded location and the same undirected edge features.
     representatives = _representatives("permutation", [[0, 1, 2, 3], [1, 2, 3, 0]], {})

@@ -1,0 +1,166 @@
+from __future__ import annotations
+
+import math
+from collections.abc import Callable, Mapping, Sequence
+from typing import Any
+
+import numpy as np
+
+from .analyses import run_analyses
+from .analyses.optima import known_optimum
+from .config import Config
+from .models import (
+    Counts,
+    Deliveries,
+    Divergence,
+    History,
+    Island,
+    IslandBest,
+    IslandEnd,
+    Issues,
+    Migration,
+    MigrationRoute,
+    Pipeline,
+    Resolved,
+    Result,
+    RunInfo,
+    Search,
+)
+from .records import Evaluation, GenerationEndEvent, RunMeta
+from .search.state import GraphState
+
+# How many malformed individual ids a warning names before it truncates.
+WARNING_ID_LIMIT = 5
+
+
+# Cast numpy scalars to Python types and non-finite floats to None.
+def _clean(value: Any) -> Any:
+    if isinstance(value, np.generic):
+        value = value.item()
+    if isinstance(value, float) and not math.isfinite(value):
+        return None
+    return value
+
+
+def clean_values(values: Mapping[str, Any]) -> dict[str, Any]:
+    return {key: _clean(value) for key, value in values.items()}
+
+
+def row_warnings(malformed: list[str], total: int) -> list[str]:
+    if not malformed:
+        return []
+    named = ", ".join(malformed[:WARNING_ID_LIMIT])
+    more = ", ..." if len(malformed) > WARNING_ID_LIMIT else ""
+    return [f"{len(malformed)} of {total} evaluations have a malformed genome and are left out of the graph: {named}{more}"]
+
+
+def migration_routes(route_migrants: Mapping[tuple[int, int], int]) -> list[MigrationRoute]:
+    return [MigrationRoute(source=source, target=target, migrants=count) for (source, target), count in sorted(route_migrants.items())]
+
+
+def pipeline(
+    stages: list[str], counts: Counts, resolved: Mapping[str, Any], diagnostics: Mapping[str, Mapping[str, Any]], elapsed: float
+) -> Pipeline:
+    return Pipeline(
+        stages=stages,
+        counts=counts,
+        resolved=Resolved(**clean_values(resolved)),
+        # Leaves out the stage values that resolved already reports.
+        diagnostics={
+            stage: {
+                key: _clean(value)
+                for key, value in values.items()
+                if (stage, key) not in {("birch", "threshold"), ("denstream", "epsilon"), ("denstream", "half_life"), ("lsh", "bucket_width")}
+            }
+            for stage, values in diagnostics.items()
+        },
+        elapsed_seconds=elapsed,
+    )
+
+
+# By island, from the best rows columns() picked, plus the island holding the run best; evaluations[r] is graph row r.
+def island_bests(
+    state: GraphState, cols: Mapping[str, Any], evaluations: Sequence[Evaluation], summaries: Mapping[tuple[int, int], GenerationEndEvent]
+) -> tuple[dict[int, IslandBest], int | None]:
+    bests = {}
+    for island, row in sorted(cols["best_rows"].items()):
+        ev = evaluations[row]
+        summary = summaries.get((island, ev.generation))
+        bests[island] = IslandBest(
+            fitness=float(state.row_fitness[row]),
+            individual_id=ev.individual_id,
+            generation=ev.generation,
+            evaluations=summary.evaluations_total if summary else None,
+        )
+    run_best = cols["run_best_row"]
+    return bests, evaluations[run_best].island_id if run_best is not None else None
+
+
+def _history(summaries: Mapping[tuple[int, int], GenerationEndEvent]) -> History:
+    rows = [summary for _, summary in sorted(summaries.items())]
+    return History.model_construct(
+        island=[s.island_id for s in rows],
+        generation=[s.generation for s in rows],
+        evaluations=[s.evaluations_total for s in rows],
+        best=[s.best_fitness for s in rows],
+        best_so_far=[s.best_so_far_fitness for s in rows],
+        mean=[s.mean_fitness for s in rows],
+        std=[s.std_fitness for s in rows],
+        diversity=[s.diversity for s in rows],
+        diversity_sample_size=[s.diversity_sample_size for s in rows],
+        diversity_metric=next((s.diversity_metric for s in rows if s.diversity_metric is not None), None),
+    )
+
+
+# Each arrival tuple is in Deliveries' field order.
+def _deliveries(arrivals: Sequence[tuple[int, int, int, int, int]]) -> Deliveries:
+    columns = list(zip(*sorted(arrivals))) or [()] * 5
+    return Deliveries.model_construct(**{name: list(values) for name, values in zip(Deliveries.model_fields, columns)})
+
+
+# What both modes share; they differ only in how they build the search graph.
+# evaluations are every row the run logged, not only the graph's usable ones.
+def build_result(
+    meta: RunMeta,
+    islands: Sequence[int],
+    maximising: bool,
+    search: Search,
+    bests: dict[int, IslandBest],
+    best_island: int | None,
+    evaluations: Sequence[Evaluation],
+    pairs: Sequence[tuple[str, str]],
+    divergence: Callable[[], Divergence],
+    config: Config,
+    issues: Issues,
+) -> Result:
+    every_island = sorted(set(islands) | set(meta.island_ends))
+    run = RunInfo(
+        run_id=meta.run_id,
+        algorithm=meta.algorithm,
+        benchmark=meta.benchmark,
+        migration_topology=meta.migration_topology,
+        islands=every_island,
+        maximising=maximising,
+        budget_per_island=meta.budget_per_island,
+        stagnation_generations=meta.stagnation_generations,
+        known_optimum=known_optimum(meta),
+        best_island=best_island,
+    )
+    ends = {
+        island: IslandEnd(
+            reason=end.termination_reason,
+            generations=end.generations_completed,
+            evaluations=end.evaluations_total,
+            since_improvement=end.generations_since_improvement,
+        )
+        for island, end in meta.island_ends.items()
+    }
+    return Result(
+        run=run,
+        islands=[Island(island=island, best=bests.get(island), end=ends.get(island)) for island in every_island],
+        history=_history(meta.generation_summaries),
+        migration=Migration(routes=migration_routes(meta.route_migrants), deliveries=_deliveries(meta.arrivals)),
+        search=search,
+        analyses=run_analyses(run, evaluations, meta, config, bests, pairs, divergence),
+        issues=issues,
+    )
