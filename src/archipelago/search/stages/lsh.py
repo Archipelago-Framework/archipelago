@@ -4,6 +4,7 @@ from typing import Any
 
 import numpy as np
 
+from ... import kernels
 from ...config import (
     CALIBRATION_SAMPLE_SIZE,
     HAMMING_BIT_MULTIPLIER,
@@ -51,10 +52,13 @@ class BatchLSH:
         # MinHash over the element-id sets. P[collision] is exactly the Jaccard.
         hasher = MinHasher(max(NUM_PERM, count), self.config.seed)
         assert features.sets is not None
+        self._diagnostics["family"] = "minhash"
+        if kernels.native is not None:
+            sets = [np.asarray(features.sets[row], dtype=np.uint64) for row in rows]
+            return kernels.native.minhash(sets, hasher.a[:count], hasher.b[:count], MinHasher.MERSENNE_PRIME)
         signatures = np.empty((rows.size, count), dtype=np.int64)
         for out_row, source_row in enumerate(rows):
             signatures[out_row] = hasher.signature(features.sets[source_row])[:count].astype(np.int64)
-        self._diagnostics["family"] = "minhash"
         return signatures
 
     def fit_predict(self, features: FeatureSet, groups: np.ndarray) -> np.ndarray:
@@ -119,6 +123,8 @@ class StreamLSH:
         if self.metric is Metric.HAMMING:
             return matrix[:, self.positions].astype(np.int64)
         assert sets is not None
+        if kernels.native is not None:
+            return kernels.native.minhash([np.asarray(ids, dtype=np.uint64) for ids in sets], self.a[0], self.b[0], MinHasher.MERSENNE_PRIME)
         keys = np.full((len(sets), self.count), self.prime, dtype=np.uint64)
         for row, ids in enumerate(sets):
             if ids.size:
