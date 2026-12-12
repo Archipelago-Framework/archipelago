@@ -1,7 +1,7 @@
 from __future__ import annotations
 
 import math
-from collections.abc import Callable, Mapping, Sequence
+from collections.abc import Callable, Iterable, Mapping, Sequence
 from typing import Any
 
 import numpy as np
@@ -96,7 +96,7 @@ def island_bests(
     return bests, evaluations[run_best].island_id if run_best is not None else None
 
 
-def _history(summaries: Mapping[tuple[int, int], GenerationEndEvent]) -> History:
+def history_columns(summaries: Mapping[tuple[int, int], GenerationEndEvent]) -> History:
     rows = [summary for _, summary in sorted(summaries.items())]
     return History.model_construct(
         island=[s.island_id for s in rows],
@@ -120,6 +120,34 @@ def _deliveries(arrivals: Sequence[tuple[int, int, int, int, int]]) -> Deliverie
 
 # What both modes share; they differ only in how they build the search graph.
 # evaluations are every row the run logged, not only the graph's usable ones.
+def run_info(meta: RunMeta, islands: Iterable[int], maximising: bool, best_island: int | None) -> RunInfo:
+    return RunInfo(
+        run_id=meta.run_id,
+        algorithm=meta.algorithm,
+        benchmark=meta.benchmark,
+        migration_topology=meta.migration_topology,
+        islands=sorted(set(islands) | set(meta.island_ends)),
+        maximising=maximising,
+        budget_per_island=meta.budget_per_island,
+        stagnation_generations=meta.stagnation_generations,
+        known_optimum=known_optimum(meta),
+        best_island=best_island,
+    )
+
+
+def island_entries(meta: RunMeta, islands: Sequence[int], bests: Mapping[int, IslandBest]) -> list[Island]:
+    ends = {
+        island: IslandEnd(
+            reason=end.termination_reason,
+            generations=end.generations_completed,
+            evaluations=end.evaluations_total,
+            since_improvement=end.generations_since_improvement,
+        )
+        for island, end in meta.island_ends.items()
+    }
+    return [Island(island=island, best=bests.get(island), end=ends.get(island)) for island in islands]
+
+
 def build_result(
     meta: RunMeta,
     islands: Sequence[int],
@@ -133,32 +161,11 @@ def build_result(
     config: Config,
     issues: Issues,
 ) -> Result:
-    every_island = sorted(set(islands) | set(meta.island_ends))
-    run = RunInfo(
-        run_id=meta.run_id,
-        algorithm=meta.algorithm,
-        benchmark=meta.benchmark,
-        migration_topology=meta.migration_topology,
-        islands=every_island,
-        maximising=maximising,
-        budget_per_island=meta.budget_per_island,
-        stagnation_generations=meta.stagnation_generations,
-        known_optimum=known_optimum(meta),
-        best_island=best_island,
-    )
-    ends = {
-        island: IslandEnd(
-            reason=end.termination_reason,
-            generations=end.generations_completed,
-            evaluations=end.evaluations_total,
-            since_improvement=end.generations_since_improvement,
-        )
-        for island, end in meta.island_ends.items()
-    }
+    run = run_info(meta, islands, maximising, best_island)
     return Result(
         run=run,
-        islands=[Island(island=island, best=bests.get(island), end=ends.get(island)) for island in every_island],
-        history=_history(meta.generation_summaries),
+        islands=island_entries(meta, run.islands, bests),
+        history=history_columns(meta.generation_summaries),
         migration=Migration(routes=migration_routes(meta.route_migrants), deliveries=_deliveries(meta.arrivals)),
         search=search,
         analyses=run_analyses(run, evaluations, meta, config, bests, pairs, divergence),

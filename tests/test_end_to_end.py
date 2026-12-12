@@ -323,6 +323,30 @@ def test_live_updates_carry_the_direction_and_route_totals(streamed: dict[str, t
         assert updates[-1].migration.routes == result.migration.routes
 
 
+def test_live_updates_carry_the_run_islands_and_each_generation_summary_once(streamed: dict[str, tuple[list[Update], Result]]) -> None:
+    for updates, result in streamed.values():
+        summaries = sorted((i, g, b) for u in updates for i, g, b in zip(u.history.island, u.history.generation, u.history.best, strict=True))
+        assert summaries == list(zip(result.history.island, result.history.generation, result.history.best, strict=True))
+        last = updates[-1]
+        assert last.run is not None
+        assert last.run.islands == result.run.islands
+        assert last.run.stagnation_generations == result.run.stagnation_generations
+        assert [island.end for island in last.islands] == [island.end for island in result.islands]
+        assert all(island.best is not None for island in last.islands)
+
+
+def test_the_runner_events_reach_updates_while_clustering_warms_up(run: SyntheticRun) -> None:
+    summary = {"type": "generation_end", "island_id": 0, "generation": 0, "maximising": False, "best_fitness": 3.0}
+    # Only island 0 has started, but the run says it has three.
+    start = [event for event in run.start if event["type"] != "island_start" or event["island_id"] == 0]
+    update = ClusterStream(STREAM_CONFIG).cluster([row for row in run.rows if row["island_id"] == 0][:5], [*start, summary])
+    assert update.status == "warming_up"
+    assert update.run is not None
+    assert update.run.islands == [0, 1, 2]
+    assert (update.history.island, update.history.generation, update.history.best) == ([0], [0], [3.0])
+    assert all(island.best is None and island.end is None for island in update.islands)
+
+
 @pytest.mark.parametrize("streaming", [False, True])
 def test_non_finite_genome_is_a_malformed_row_not_a_failed_run(streaming: bool) -> None:
     run = make_run(per_island=100)

@@ -34,6 +34,8 @@ from .models import (
     EdgeChanges,
     Edges,
     GraphDelta,
+    History,
+    Island,
     Issues,
     MigrationChanges,
     MigrationDelta,
@@ -44,6 +46,7 @@ from .models import (
     Pipeline,
     Resolved,
     Result,
+    RunInfo,
     Search,
     SearchDelta,
     Update,
@@ -59,7 +62,7 @@ from .records import (
     parse_row,
     run_meta,
 )
-from .result import build_result, island_bests, migration_routes, pipeline, row_warnings
+from .result import build_result, history_columns, island_bests, island_entries, migration_routes, pipeline, row_warnings, run_info
 from .search.delta import Sent, diff
 from .search.layout import Projection, fit, layout_info, transform
 from .search.stages.birch import StreamBirch
@@ -178,6 +181,8 @@ class ClusterStream:
         self._pairs: list[tuple[str, str]] = []
         self._waiting: dict[str, list[int]] = {}
         self._resolved_pairs: list[tuple[str, str]] = []
+        # (island, generation) of the summaries already sent in an update.
+        self._summaries_sent: set[tuple[int, int]] = set()
 
     # --- public API ---
 
@@ -588,10 +593,14 @@ class ClusterStream:
 
     def _update(self, started: float) -> Update:
         if not self._warmed or self._state is None:
+            run, islands, history = self._progress(None)
             self._elapsed += time.perf_counter() - started
             return Update.model_construct(
                 status="warming_up",
                 maximising=None,
+                run=run,
+                islands=islands,
+                history=history,
                 search=SearchDelta.model_construct(graph=_empty_delta(self.config.denstream), layout=None, pipeline=self._pipeline({}, 0)),
                 migration=MigrationDelta(routes=migration_routes(self._log.route_migrants)),
                 issues=self._issues(),
@@ -605,10 +614,14 @@ class ClusterStream:
         self._refit = False
         delta = diff(self._sent, cols, state.nodes, state.edges, state.migrations, refit)
         diagnostics = self._diagnostics(final=False)
+        run, islands, history = self._progress(cols)
         self._elapsed += time.perf_counter() - started
         return Update.model_construct(
             status="live",
             maximising=self._maximising,
+            run=run,
+            islands=islands,
+            history=history,
             search=SearchDelta.model_construct(
                 graph=delta,
                 layout=layout_info(self._projection) if refit else None,
@@ -617,6 +630,24 @@ class ClusterStream:
             migration=MigrationDelta(routes=migration_routes(self._log.route_migrants)),
             issues=self._issues(),
         )
+
+    # The run's progress from the runner's own events, with island bests once the graph has them.
+    def _progress(self, cols: Mapping[str, Any] | None) -> tuple[RunInfo | None, list[Island], History]:
+        summaries = self._log.generation_summaries
+        new = {key: summaries[key] for key in summaries.keys() - self._summaries_sent}
+        self._summaries_sent.update(new)
+        history = history_columns(new)
+        if self._log.start is None:
+            return None, [], history
+        meta = run_meta(self._log)
+        bests, best_island = (
+            ({}, None) if cols is None or self._state is None else island_bests(self._state, cols, self._row_evaluations(), summaries)
+        )
+        # Islands are numbered from 0, so ones whose records haven't arrived yet are listed from the run's island count.
+        expected = self._log.start.get("num_islands")
+        known = set(meta.started_islands) | set(self._span) | set(range(expected if type(expected) is int else 0))
+        run = run_info(meta, known, self._maximising if self._warmed else meta.maximising, best_island)
+        return run, island_entries(meta, run.islands, bests), history
 
     # Private, for the verification scripts: per-row labels and placements, the calibration
     # schedule, DenStream's prunes and lambda changes, and the resolved migrant pairs.

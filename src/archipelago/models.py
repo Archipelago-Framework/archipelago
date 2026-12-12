@@ -649,6 +649,9 @@ class MigrationDelta(BaseModel):
 class Update(BaseModel):
     status: Literal["warming_up", "live"]
     maximising: bool | None  # None while warming up
+    run: RunInfo | None
+    islands: list[Island]
+    history: History
     search: SearchDelta
     migration: MigrationDelta
     issues: Issues
