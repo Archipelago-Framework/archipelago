@@ -194,16 +194,21 @@ def gp_problem(snapshot: dict) -> Problem | None:
                 yield (name, *children[:i], edited, *children[i + 1 :])
 
     # Steepest descent over single-node edits anywhere in the tree: swap an operation, promote a branch, swap a leaf.
+    # Ties on the best score go to the edit whose text sorts first; text is built only for those ties.
     @lru_cache(maxsize=20_000)
     def climb(tree: Tree) -> Tree:
         constants = {node for node in _leaves(tree) if isinstance(node, float)}
         leaves = (*variables, -1.0, 0.0, 1.0, *sorted(constants - {-1.0, 0.0, 1.0}))
         current = tree
         while True:
-            best = min(edits(current, leaves), key=lambda edit: (score(edit), _text(edit)), default=None)
-            if best is None or score(best) >= score(current) - 1e-12:
+            candidates = list(edits(current, leaves))
+            if not candidates:
                 return current
-            current = best
+            scores = [score(edit) for edit in candidates]
+            lowest = min(scores)
+            if lowest >= score(current) - 1e-12:
+                return current
+            current = min((edit for edit, value in zip(candidates, scores, strict=True) if value == lowest), key=_text)
 
     # Replace a random branch with a fresh small one, the way subtree mutation does.
     def perturb(tree: Tree, rng: np.random.Generator) -> Tree:
