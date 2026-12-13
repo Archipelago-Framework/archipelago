@@ -45,11 +45,11 @@ def test_exact_threshold_counts_ties_and_repeated_genomes_as_evaluations() -> No
 @pytest.mark.parametrize(
     ("change", "reason"),
     [
-        (lambda rows: [*rows[:1], *rows[2:]], "Expected evaluation index 1"),
-        (lambda rows: [rows[0]._replace(seq=0, eval_index=1), *rows[1:]], "Expected evaluation index 0"),
-        (lambda rows: [*rows, rows[1]._replace(seq=50)], "Expected evaluation index 2"),
-        (lambda rows: [rows[0]._replace(seq=8), *rows[1:]], "Evaluation sequence is out of order"),
-        (lambda rows: [rows[0]._replace(fitness=float("nan")), *rows[1:]], "Non-finite fitness"),
+        (lambda rows: [*rows[:1], *rows[2:]], "Evaluation 1 is missing"),
+        (lambda rows: [rows[0]._replace(seq=0, eval_index=1), *rows[1:]], "Evaluation 0 is missing"),
+        (lambda rows: [*rows, rows[1]._replace(seq=50)], "Evaluation 2 is missing"),
+        (lambda rows: [rows[0]._replace(seq=8), *rows[1:]], "The evaluations are out of order"),
+        (lambda rows: [rows[0]._replace(fitness=float("nan")), *rows[1:]], "Evaluation 0 has a fitness that isn't a finite number"),
     ],
 )
 def test_invalid_island_is_excluded_while_other_islands_are_analysed(change, reason) -> None:

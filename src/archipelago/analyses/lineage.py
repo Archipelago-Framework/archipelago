@@ -4,6 +4,7 @@ from collections.abc import Mapping, Sequence
 from math import fsum
 from typing import Any
 
+from ..errors import AnalysisError
 from ..models import (
     BestLineage,
     IslandBest,
@@ -109,10 +110,10 @@ def attribute_lineage(
     for island, best in bests.items():
         try:
             if best.individual_id not in mixes:
-                raise ValueError("the best's ancestry is incomplete or cyclic.")
+                raise AnalysisError("the best individual's ancestry is incomplete or cyclic.")
             cohort = [node_id for node_id in cohorts[(island, best.generation)] if node_id != best.individual_id]
             islands[island] = trace_best(by_id[best.individual_id], by_id, links, position, mixes, cohort, maximising)
-        except ValueError as error:
+        except AnalysisError as error:
             islands[island] = Unavailable(detail=f"Island {island}: {error}")
     return Lineage(islands=islands)
 

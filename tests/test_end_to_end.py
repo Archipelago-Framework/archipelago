@@ -224,7 +224,7 @@ def test_analysis_failures_are_independent(streaming: bool, function: str, field
 
     assert result.search.graph.nodes.id
     unavailable = getattr(result.analyses, field)
-    assert isinstance(unavailable, Unavailable) and "test failure" in unavailable.detail
+    assert isinstance(unavailable, Unavailable) and "unexpected error" in unavailable.detail
     if field == "attribution":
         assert isinstance(result.analyses.attractors, Attractors)
     else:
@@ -240,15 +240,15 @@ def test_attractors_distinguish_a_valid_empty_result_from_an_invalid_run(streami
 
     run.rows.pop(1)
     invalid = _attractor_result(run, config, streaming).analyses.attractors
-    assert isinstance(invalid, Unavailable) and "Expected evaluation index 1" in invalid.detail
+    assert isinstance(invalid, Unavailable) and "Evaluation 1 is missing" in invalid.detail
 
 
 @pytest.mark.parametrize("streaming", [False, True])
 @pytest.mark.parametrize(
     ("constant", "boundary", "message"),
     [
-        ("episodes.MAX_EPISODES", 2, "More than 2 stall episodes qualified"),
-        ("locations.MAX_COORDINATE_CHECKS", 5, "Continuous location matching exceeded 5 coordinate checks"),
+        ("episodes.MAX_EPISODES", 2, "Too many stall episodes qualified"),
+        ("locations.MAX_COORDINATE_CHECKS", 5, "Matching stall locations took too much work"),
     ],
 )
 def test_attractor_resource_limits_return_unavailable_without_losing_other_results(

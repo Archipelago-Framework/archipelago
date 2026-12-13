@@ -40,7 +40,7 @@ def _cluster_run(
     config = config if isinstance(config, Config) else Config.model_validate(config or {})
     run = parse_run(evaluations, events)
     if run.meta.genome_encoding is None:
-        raise SchemaError("no island_start events and no evaluations: the genome encoding is unknown")
+        raise SchemaError("The logs have no island_start events and no evaluations, so the genome encoding is unknown.")
 
     features, malformed = build_features(run, config.seed)
     total = len(run.evaluations)

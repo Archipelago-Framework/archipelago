@@ -92,7 +92,7 @@ def convergence(history: Sequence[GenerationEndEvent], maximising: bool, ends: S
     series = _series(history)
     by_island = {end.island_id: end for end in ends}
     if not series:
-        return Unavailable(detail="Convergence unavailable: the logs have no generation summaries with a best-so-far fitness")
+        return Unavailable(detail="The logs have no generation summaries with a best-so-far fitness.")
 
     def pick(values: list[float]) -> float:
         return max(values) if maximising else min(values)

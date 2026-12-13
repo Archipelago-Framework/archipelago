@@ -114,7 +114,7 @@ class Config(BaseModel):
     @model_validator(mode="after")
     def _needs_a_stage(self) -> "Config":
         if not (self.lsh or self.birch or self.denstream):
-            raise ValueError("enable at least one clustering stage: lsh, birch or denstream")
+            raise ValueError("Enable at least one clustering stage: LSH, BIRCH or DenStream.")
         return self
 
     @property

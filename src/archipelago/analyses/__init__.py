@@ -1,10 +1,12 @@
 import json
+import logging
 from collections.abc import Callable, Mapping, Sequence
 from functools import cache
 
 from pydantic import BaseModel
 
 from ..config import Config
+from ..errors import AnalysisError
 from ..models import Analyses, Divergence, IslandBest, RunInfo, Unavailable
 from ..records import Evaluation, RunMeta
 from .ancestry import lineage_graph
@@ -14,6 +16,8 @@ from .convergence import convergence
 from .lineage import attribute_lineage
 from .migration_outcomes import build_migration_outcomes
 from .optima import build_optima
+
+logger = logging.getLogger(__name__)
 
 
 def run_analyses(
@@ -43,7 +47,14 @@ def run_analyses(
 def _result[T: BaseModel](name: str, compute: Callable[[], T]) -> T | Unavailable:
     try:
         output = compute()
+    except AnalysisError as error:
+        return Unavailable(detail=str(error))
+    except Exception:
+        logger.exception("%s failed", name)
+        return Unavailable(detail=f"{name} ran into an unexpected error.")
+    try:
         json.dumps(output.model_dump(), allow_nan=False)
-    except Exception as error:  # noqa: BLE001
-        return Unavailable(detail=f"{name} unavailable: {error}")
+    except ValueError:
+        logger.exception("%s produced values JSON can't hold", name)
+        return Unavailable(detail=f"{name} produced values that can't be saved.")
     return output

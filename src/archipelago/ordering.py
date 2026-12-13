@@ -49,7 +49,7 @@ def enqueue(order: Order, item: Item) -> None:
             return
         order.seen_rows.add(key)
     if item.seq <= order.released_seq.get(item.island, -1):
-        raise SchemaError(f"island {item.island}: record seq {item.seq} arrived after later records were processed")
+        raise SchemaError(f"Island {item.island}'s record {item.seq} arrived after later records were already processed.")
     queue = order.queues.setdefault(item.island, deque())
     if not queue or queue[-1].seq < item.seq:
         queue.append(item)

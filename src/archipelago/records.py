@@ -126,11 +126,11 @@ class Run:
 def _field[T](row: Mapping[str, Any], index: int, name: str, convert: Callable[[Any], T]) -> T:
     value = row.get(name)
     if value is None:
-        raise SchemaError(f"evaluation row {index}: missing required field {name!r}")
+        raise SchemaError(f"Evaluation row {index} is missing the field {name!r}.")
     try:
         return convert(value)
     except (TypeError, ValueError) as exc:
-        raise SchemaError(f"evaluation row {index}: cannot parse field {name!r} ({value!r})") from exc
+        raise SchemaError(f"Evaluation row {index} has an unreadable value for {name!r}: {value!r}.") from exc
 
 
 def _int(value: Any) -> int:
@@ -199,7 +199,7 @@ def _optional_int(value: Any) -> int | None:
 def _require(event: Mapping[str, Any], key: str) -> Any:
     value = event.get(key)
     if value is None:
-        raise SchemaError(f"{event.get('type')} event: missing required field {key!r}")
+        raise SchemaError(f"A {event.get('type')} event is missing the field {key!r}.")
     return value
 
 
@@ -322,7 +322,7 @@ def apply_event(log: EventLog, event: Mapping[str, Any]) -> None:
 def run_meta(log: EventLog) -> RunMeta:
     start = log.start
     if start is None:
-        raise SchemaError("no run_start event")
+        raise SchemaError("The logs have no run_start event.")
     datasets = start.get("datasets") or {}
     migration = start.get("migration") or {}
     config = start.get("config") or {}
@@ -378,10 +378,10 @@ def parse_run(rows: Sequence[Mapping[str, Any]], events: Sequence[Mapping[str, A
         encoding = evaluations[0].genome_encoding
         meta = RunMeta(**{**meta.__dict__, "genome_encoding": encoding})
     if encoding is not None and encoding not in genome_mod.ENCODINGS:
-        raise UnsupportedEncoding(f"unsupported genome encoding: {encoding}")
+        raise UnsupportedEncoding(f"The genome encoding {encoding!r} isn't supported.")
     for i, ev in enumerate(evaluations):
         if ev.genome_encoding != encoding:
-            raise SchemaError(f"evaluation row {i}: genome_encoding {ev.genome_encoding!r} differs from the run's {encoding!r}")
+            raise SchemaError(f"Evaluation row {i} uses the genome encoding {ev.genome_encoding!r}, but the run uses {encoding!r}.")
 
     islands = sorted(set(meta.started_islands) | {ev.island_id for ev in evaluations})
     return Run(meta=meta, evaluations=evaluations, islands=islands)

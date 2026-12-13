@@ -115,7 +115,7 @@ def test_missing_operator_does_not_invent_initial_population() -> None:
 
 def test_row_limit_is_unavailable(monkeypatch: pytest.MonkeyPatch) -> None:
     monkeypatch.setattr(ancestry_mod, "MAX_ROWS", 3)
-    assert "3" in unavailable([row(str(i), 0, 10, operator="init") for i in range(4)])
+    assert "too many evaluations" in unavailable([row(str(i), 0, 10, operator="init") for i in range(4)])
 
 
 @pytest.mark.parametrize(
@@ -128,7 +128,8 @@ def test_row_limit_is_unavailable(monkeypatch: pytest.MonkeyPatch) -> None:
     ids=["empty", "nan-fitness", "duplicate-id"],
 )
 def test_bad_lineage_is_unavailable(rows: list[Row]) -> None:
-    assert unavailable(rows).startswith("Attribution unavailable: ")
+    detail = unavailable(rows)
+    assert detail[0].isupper() and detail.endswith(".") and "unexpected" not in detail
 
 
 def test_unexpected_errors_are_unavailable_not_raised(monkeypatch: pytest.MonkeyPatch) -> None:
@@ -136,12 +137,12 @@ def test_unexpected_errors_are_unavailable_not_raised(monkeypatch: pytest.Monkey
         raise RuntimeError("bug")
 
     monkeypatch.setattr(analyses_mod, "attribute_improvement", broken)
-    assert "bug" in unavailable([row("a", 0, 10, operator="init")])
+    assert unavailable([row("a", 0, 10, operator="init")]) == "Attribution ran into an unexpected error."
 
 
 def test_sampling_resource_limit_is_unavailable(monkeypatch: pytest.MonkeyPatch) -> None:
     monkeypatch.setattr(attribution_mod, "MAX_SAMPLING_WORK", 2)
-    assert "work" in unavailable([row(str(i), i, 100, operator="init") for i in range(11)])
+    assert "too large" in unavailable([row(str(i), i, 100, operator="init") for i in range(11)])
 
 
 def test_large_finite_fitness_cannot_emit_nonfinite_json() -> None:
@@ -306,7 +307,7 @@ def test_exact_game_lists_every_coalition_and_example_orders() -> None:
 
 def test_sampling_budget_rejects_large_work_and_preserves_exact_games(monkeypatch: pytest.MonkeyPatch) -> None:
     monkeypatch.setattr(attribution_mod, "MAX_SAMPLING_WORK", 2)
-    with pytest.raises(ValueError, match="work"):
+    with pytest.raises(ValueError, match="too large"):
         shapley_values(list(range(11)), [(1, 3), (3, 9)])
     assert values(shapley_values([0, 1], [(3, 12)])) == [6, 6]
 

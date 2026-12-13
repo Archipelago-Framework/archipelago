@@ -2,6 +2,7 @@ import random
 from collections.abc import Callable, Sequence
 from math import comb, log10, sqrt
 
+from ..errors import AnalysisError
 from ..models import Attribution, LineageCoverage, Player, RunInfo, ShapleyCoalition, ShapleyGame, ShapleyPlayer, ShapleyStep
 from .ancestry import Node, ancestry_masks
 from .convergence import log_scale
@@ -18,7 +19,7 @@ def attribute_improvement(nodes: dict[str, Node], run: RunInfo) -> Attribution:
     best = max if run.maximising else min
     founders = [node.fitness for node in nodes.values() if node.founder]
     if not founders:
-        raise ValueError("No explicit initial-population records; cannot define the baseline.")
+        raise AnalysisError("The run didn't log its initial population, so there's no baseline to measure improvement against.")
     baseline = best(founders)
 
     islands = sorted({node.island for node in nodes.values()})
@@ -66,7 +67,7 @@ def shapley_values(
         best[mask] = max(best.get(mask, 0.0), gain)
     exact = n <= EXACT_MAX_PLAYERS
     if not exact and len(best) * min(samples * n, 1 << n) > MAX_SAMPLING_WORK:
-        raise ValueError("Estimated permutation-sampling work exceeds the Shapley resource limit.")
+        raise AnalysisError("This run is too large to estimate Shapley attribution for.")
 
     value: Callable[[int], float]
     if exact:

@@ -6,7 +6,7 @@ from archipelago import ClusterStream, Config, cluster_run
 
 
 def test_config_requires_an_enabled_stage() -> None:
-    with pytest.raises(ValidationError, match="enable at least one clustering stage"):
+    with pytest.raises(ValidationError, match="Enable at least one clustering stage"):
         Config()
 
 

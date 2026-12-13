@@ -8,6 +8,7 @@ import numpy as np
 
 from ...encoding import genome
 from ...encoding.features import DECODE_ERRORS
+from ...errors import AnalysisError
 from ...models import AttractorEpisode
 from .episodes import Stall
 
@@ -67,9 +68,7 @@ class _ContinuousGroup:
     def _count_checks(self, checks: int) -> None:
         self.coordinate_checks += checks
         if self.coordinate_checks > MAX_COORDINATE_CHECKS:
-            raise ValueError(
-                f"Continuous location matching exceeded {MAX_COORDINATE_CHECKS:,} coordinate checks. Increase the minimum stall evaluations and rerun."
-            )
+            raise AnalysisError("Matching stall locations took too much work. Raise the minimum stall length and rerun.")
 
     def nearest(self, point: np.ndarray, epsilon: float) -> Representative | None:
         positions = self.positions[: len(self.representatives)]

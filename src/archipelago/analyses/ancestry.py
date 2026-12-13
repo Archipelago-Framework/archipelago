@@ -3,6 +3,7 @@ from collections.abc import Sequence
 from dataclasses import dataclass, field
 from math import isfinite
 
+from ..errors import AnalysisError
 from ..records import Evaluation
 
 MAX_ROWS = 300_000  # bounds analysis time
@@ -22,7 +23,7 @@ class Node:
 
 def lineage_graph(rows: Sequence[Evaluation]) -> dict[str, Node]:
     if not rows or len(rows) > MAX_ROWS:
-        raise ValueError(f"Expected between 1 and {MAX_ROWS:,} evaluation records.")
+        raise AnalysisError("There are no evaluations to trace." if not rows else "This run has too many evaluations to trace its ancestry.")
     return build_graph(rows)
 
 
@@ -32,9 +33,9 @@ def build_graph(rows: Sequence[Evaluation]) -> dict[str, Node]:
     nodes: dict[str, Node] = {}
     for row in rows:
         if row.individual_id in nodes:
-            raise ValueError(f"Duplicate individual ID: {row.individual_id}")
+            raise AnalysisError(f"The logs record individual {row.individual_id} more than once.")
         if not isfinite(row.fitness):
-            raise ValueError(f"Non-finite fitness for {row.individual_id}")
+            raise AnalysisError(f"Individual {row.individual_id} has a fitness that isn't a finite number.")
         founder = row.operator == "init" and not row.parent_ids and not row.origin_individual_id
         nodes[row.individual_id] = Node(row.island_id, row.fitness, founder)
 

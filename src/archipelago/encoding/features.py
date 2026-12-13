@@ -171,7 +171,7 @@ def build_adapter(encoding: str, benchmark_params: dict[str, Any], seed: int) ->
 def encode(adapter: Adapter, ev: Evaluation) -> tuple[np.ndarray, np.ndarray | None]:
     vector, ids = adapter.encode(genome_mod.decode(ev.genome_repr, ev.genome_repr_mode, ev.genome_encoding))
     if not np.isfinite(vector).all():
-        raise ValueError(f"evaluation {ev.individual_id}: the genome has a NaN or infinite value")
+        raise ValueError(f"Evaluation {ev.individual_id} has a genome with a NaN or infinite value.")
     return vector, ids
 
 

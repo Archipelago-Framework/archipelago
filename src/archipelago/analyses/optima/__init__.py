@@ -31,7 +31,7 @@ MAX_KICKS = 3000
 # Logged rows re-scored against a bundled instance before trusting it for a run.
 CHECKED_ROWS = 8
 
-MISMATCH = "the logged scores don't match the problem instance, so its landscape can't be trusted for this run"
+MISMATCH = "The logged scores don't match the problem instance, so its landscape can't be trusted for this run."
 
 # The runner names each instance's local search in its landscape snapshot.
 PROBLEMS: dict[str, Callable[[dict], Problem | None]] = {
@@ -197,11 +197,11 @@ def _resolve(meta: RunMeta, rows: list[Evaluation]) -> tuple[Problem, str, float
     if not snapshot and (entry := _catalogue_entry(meta)) is not None:
         snapshot, target = entry["snapshot"], entry.get("target", target)
     if not snapshot:
-        return "the runner doesn't log this problem's instance, and it isn't one of the bundled stock instances"
+        return "The runner doesn't log this problem's instance, and it isn't one of the bundled stock instances."
     if snapshot.get("neighborhood") not in PROBLEMS:
-        return "there's no local search for this problem yet"
+        return "There's no local search for this problem yet."
     if snapshot.get("function") == "sphere":
-        return "the sphere is a single bowl, so its landscape is one optimum that every island ends in"
+        return "The sphere is a single bowl, so its landscape is one optimum that every island ends in."
     snapshot_key = json.dumps(snapshot, sort_keys=True, separators=(",", ":"), allow_nan=False)
     problem = _problem(snapshot_key)
     if problem is None or problem.maximising != bool(meta.maximising):
@@ -217,7 +217,7 @@ def build_optima(meta: RunMeta, evaluations: Iterable[Evaluation], pairs: Iterab
     pairs = tuple(dict.fromkeys(pairs))
     resolved = _resolve(meta, rows)
     if isinstance(resolved, str):
-        return Unavailable(detail=f"Optima analysis unavailable: {resolved}")
+        return Unavailable(detail=resolved)
     problem, snapshot_key, target = resolved
     reference = _reference(snapshot_key, target)
     better = _better(problem.maximising)

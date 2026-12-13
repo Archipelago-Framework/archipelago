@@ -188,7 +188,7 @@ class ClusterStream:
 
     def cluster(self, rows: Sequence[Mapping[str, Any]], events: Sequence[Mapping[str, Any]]) -> Update:
         if self._finished:
-            raise ClusteringError("this stream is finished; start a new ClusterStream for another run")
+            raise ClusteringError("This stream is finished. Start a new ClusterStream for another run.")
         started = time.perf_counter()
         self._ingest(rows, events)
         self._take(release(self._order, self._log, final=False))
@@ -196,7 +196,7 @@ class ClusterStream:
 
     def finish(self) -> Result:
         if self._finished:
-            raise ClusteringError("this stream is already finished")
+            raise ClusteringError("This stream is already finished.")
         started = time.perf_counter()
         self._take(release(self._order, self._log, final=True))
         meta = run_meta(self._log)
@@ -238,7 +238,7 @@ class ClusterStream:
             if event.get("type") == "migration_arrive":
                 for key in ("seq", "island_id", "t_wall"):
                     if event.get(key) is None:
-                        raise SchemaError(f"migration_arrive event: missing required field {key!r}")
+                        raise SchemaError(f"A migration_arrive event is missing the field {key!r}.")
                 count_migrants(self._log, event)
                 enqueue(
                     self._order,
@@ -269,11 +269,11 @@ class ClusterStream:
             first = self._log.first_island
             encoding = (first or {}).get("genome_encoding") or ev.genome_encoding
             if encoding not in genome_mod.ENCODINGS:
-                raise UnsupportedEncoding(f"unsupported genome encoding: {encoding}")
+                raise UnsupportedEncoding(f"The genome encoding {encoding!r} isn't supported.")
             self._encoding = encoding
             self._adapter = build_adapter(encoding, dict((first or {}).get("benchmark_params") or {}), self.config.seed)
         if ev.genome_encoding != self._encoding:
-            raise SchemaError(f"evaluation {ev.individual_id}: genome_encoding {ev.genome_encoding!r} differs from the run's {self._encoding!r}")
+            raise SchemaError(f"Evaluation {ev.individual_id} uses the genome encoding {ev.genome_encoding!r}, but the run uses {self._encoding!r}.")
         return self._adapter
 
     def _take_row(self, ev: Evaluation) -> None:
@@ -305,7 +305,7 @@ class ClusterStream:
         self._clock.append(self._last_clock)
         vector, ids = encoded
         if self._dimension is not None and vector.size > self._dimension:
-            raise SchemaError(f"evaluation {ev.individual_id}: genome length {vector.size} exceeds {self._dimension}")
+            raise SchemaError(f"Evaluation {ev.individual_id} has a genome of length {vector.size}, longer than the run's {self._dimension}.")
         row = _Row(ev, vector, ids, self._last_clock, released)
         if self._warmed:
             self._segment.append(row)
