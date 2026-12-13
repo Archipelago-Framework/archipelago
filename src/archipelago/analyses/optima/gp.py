@@ -2,7 +2,7 @@ import ast
 import re
 from collections.abc import Iterator
 from functools import lru_cache
-from math import isclose, isfinite
+from math import inf, isclose, isfinite
 
 import numpy as np
 
@@ -14,7 +14,6 @@ from .problems import STARTS, Problem
 # GP trees above this many nodes are left out: a climb scores every single-node edit, which grows with the tree.
 GP_MAX_NODES = 120
 
-# The runner's protected GP operations (gp_tree.py), so trees score exactly as they did in the run.
 UNARY = {
     "sin": np.sin,
     "cos": np.cos,
@@ -168,47 +167,60 @@ def gp_problem(snapshot: dict) -> Problem | None:
         operation = UNARY.get(tree[0]) or BINARY[tree[0]]
         return operation(*map(evaluate, tree[1:]))
 
+    # Scores each row of a (candidates, rows) array; a row's np.add.reduce is the same pairwise sum np.mean uses.
+    def score_rows(predictions: np.ndarray) -> np.ndarray:
+        residual = predictions - y
+        if metric == "mae":
+            values = np.add.reduce(np.abs(residual), axis=1) / y.size
+        else:
+            values = np.add.reduce(residual * residual, axis=1) / y.size
+            if metric == "rmse":
+                values = np.sqrt(values)
+        return np.where(np.isfinite(predictions).all(axis=1) & np.isfinite(values), values, invalid)
+
     @lru_cache(maxsize=200_000)
     def score(tree: Tree) -> float:
         with np.errstate(all="ignore"):
-            predictions = evaluate(tree)
-            if not np.isfinite(predictions).all():
-                return invalid
-            residual = predictions - y
-            if metric == "mae":
-                value = float(np.mean(np.abs(residual)))
-            else:
-                mse = float(np.mean(residual * residual))
-                value = float(np.sqrt(mse)) if metric == "rmse" else mse
-        return value if isfinite(value) else invalid
-
-    def edits(tree: Tree, leaves: tuple[str | float, ...]) -> Iterator[Tree]:
-        if not isinstance(tree, tuple):
-            yield from (leaf for leaf in leaves if leaf != tree)
-            return
-        name, *children = tree
-        yield from ((other, *children) for other, arity in primitives.items() if arity == len(children) and other != name)
-        yield from children
-        for i, child in enumerate(children):
-            for edited in edits(child, leaves):
-                yield (name, *children[:i], edited, *children[i + 1 :])
+            return float(score_rows(np.broadcast_to(evaluate(tree), (1, y.size)))[0])
 
     # Steepest descent over single-node edits anywhere in the tree: swap an operation, promote a branch, swap a leaf.
-    # Ties on the best score go to the edit whose text sorts first; text is built only for those ties.
+    # All edits at one node are scored together: their values are stacked into one array and pushed up the path to the root once.
+    # Ties on the best score go to the edit whose text sorts first.
     @lru_cache(maxsize=20_000)
     def climb(tree: Tree) -> Tree:
         constants = {node for node in _leaves(tree) if isinstance(node, float)}
         leaves = (*variables, -1.0, 0.0, 1.0, *sorted(constants - {-1.0, 0.0, 1.0}))
         current = tree
         while True:
-            candidates = list(edits(current, leaves))
-            if not candidates:
+            lowest, ties = inf, []
+            for path in _paths(current):
+                ancestors = [current]
+                for i in path:
+                    ancestors.append(ancestors[-1][i])
+                node = ancestors.pop()
+                if isinstance(node, tuple):
+                    name, *children = node
+                    options = [(other, *children) for other, arity in primitives.items() if arity == len(children) and other != name] + children
+                else:
+                    options = [leaf for leaf in leaves if leaf != node]
+                if not options:
+                    continue
+                values = np.empty((len(options), y.size))
+                with np.errstate(all="ignore"):
+                    for row, option in enumerate(options):
+                        values[row] = evaluate(option)
+                    for parent, index in zip(reversed(ancestors), reversed(path), strict=True):
+                        operation = UNARY.get(parent[0]) or BINARY[parent[0]]
+                        values = operation(*(values if i == index else evaluate(child) for i, child in enumerate(parent[1:], start=1)))
+                    found = score_rows(values)
+                best = found.min()
+                if best < lowest:
+                    lowest, ties = best, []
+                if best == lowest:
+                    ties.extend((path, options[i]) for i in np.flatnonzero(found == best))
+            if not ties or lowest >= score(current) - 1e-12:
                 return current
-            scores = [score(edit) for edit in candidates]
-            lowest = min(scores)
-            if lowest >= score(current) - 1e-12:
-                return current
-            current = min((edit for edit, value in zip(candidates, scores, strict=True) if value == lowest), key=_text)
+            current = min((_replace(current, path, option) for path, option in ties), key=_text)
 
     # Replace a random branch with a fresh small one, the way subtree mutation does.
     def perturb(tree: Tree, rng: np.random.Generator) -> Tree:
