@@ -7,6 +7,7 @@ from typing import Any
 import pytest
 from conftest import SyntheticRun, apply_delta, assert_view_matches, make_run, new_view
 
+import archipelago.result
 from archipelago import Attractors, Attribution, ClusterStream, Config, Result, Unavailable, Update, cluster_run
 
 STREAM_CONFIG = {"lsh": True, "birch": True, "denstream": True}
@@ -362,3 +363,24 @@ def test_non_finite_genome_is_a_malformed_row_not_a_failed_run(streaming: bool) 
     assert result.issues.malformed_rows == 1
     assert bad["individual_id"] in result.issues.warnings[0]
     no_non_finite(result.model_dump_json())
+
+
+@pytest.mark.parametrize("streaming", [False, True])
+def test_on_analysing_is_called_once_right_before_the_analyses(run: SyntheticRun, streaming: bool, monkeypatch: pytest.MonkeyPatch) -> None:
+    calls: list[str] = []
+    run_analyses = archipelago.result.run_analyses
+
+    def recorded(*args: Any) -> Any:
+        calls.append("analyses")
+        return run_analyses(*args)
+
+    monkeypatch.setattr(archipelago.result, "run_analyses", recorded)
+    if streaming:
+        stream = ClusterStream(STREAM_CONFIG)
+        stream.cluster(run.rows, run.events)
+        assert calls == []
+        stream.finish(on_analysing=lambda: calls.append("hook"))
+    else:
+        cluster_run(run.rows, run.events, STREAM_CONFIG, on_analysing=lambda: calls.append("hook"))
+
+    assert calls == ["hook", "analyses"]

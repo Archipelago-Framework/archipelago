@@ -1,7 +1,7 @@
 from __future__ import annotations
 
 import time
-from collections.abc import Mapping, Sequence
+from collections.abc import Callable, Mapping, Sequence
 from dataclasses import dataclass
 from typing import Any
 
@@ -194,7 +194,8 @@ class ClusterStream:
         self._take(release(self._order, self._log, final=False))
         return self._update(started)
 
-    def finish(self) -> Result:
+    # on_analysing is called once, when clustering is done and the analyses start.
+    def finish(self, on_analysing: Callable[[], None] | None = None) -> Result:
         if self._finished:
             raise ClusteringError("This stream is already finished.")
         started = time.perf_counter()
@@ -215,6 +216,8 @@ class ClusterStream:
         bests, best_island = island_bests(self._state, cols, self._row_evaluations(), meta.generation_summaries)
         self._finished = True
         self._elapsed += time.perf_counter() - started
+        if on_analysing is not None:
+            on_analysing()
         return build_result(
             meta=meta,
             islands=sorted(set(meta.started_islands) | set(self._span)),

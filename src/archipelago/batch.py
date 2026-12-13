@@ -1,7 +1,7 @@
 from __future__ import annotations
 
 import time
-from collections.abc import Mapping, Sequence
+from collections.abc import Callable, Mapping, Sequence
 from typing import Any
 
 import numpy as np
@@ -20,12 +20,14 @@ from .search.state import GraphState, add_edges, add_migrations, add_rows, colum
 
 
 # Batch mode: cluster a finished run's logs in one go, with whole-run calibration.
+# on_analysing is called once, when clustering is done and the analyses start.
 def cluster_run(
     evaluations: Sequence[Mapping[str, Any]],
     events: Sequence[Mapping[str, Any]],
     config: Config | Mapping[str, Any] | None = None,
+    on_analysing: Callable[[], None] | None = None,
 ) -> Result:
-    result, _ = _cluster_run(evaluations, events, config)
+    result, _ = _cluster_run(evaluations, events, config, on_analysing)
     return result
 
 
@@ -35,6 +37,7 @@ def _cluster_run(
     evaluations: Sequence[Mapping[str, Any]],
     events: Sequence[Mapping[str, Any]],
     config: Config | Mapping[str, Any] | None = None,
+    on_analysing: Callable[[], None] | None = None,
 ) -> tuple[Result, dict[str, Any]]:
     started = time.perf_counter()
     config = config if isinstance(config, Config) else Config.model_validate(config or {})
@@ -92,6 +95,9 @@ def _cluster_run(
     cols = columns(state, span)
     graph = to_graph(cols)
     bests, best_island = island_bests(state, cols, used, run.meta.generation_summaries)
+    elapsed = time.perf_counter() - started
+    if on_analysing is not None:
+        on_analysing()
     result = build_result(
         meta=run.meta,
         islands=run.islands,
@@ -109,7 +115,7 @@ def _cluster_run(
                 ),
                 assignment.resolved,
                 assignment.diagnostics,
-                time.perf_counter() - started,
+                elapsed,
             ),
         ),
         bests=bests,
