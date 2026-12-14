@@ -6,6 +6,7 @@ from math import isclose, isfinite
 
 import numpy as np
 
+from ... import kernels
 from ...encoding.features import DECODE_ERRORS
 from ...encoding.genome import EXPRESSION_TREE, decode
 from ...records import Evaluation
@@ -204,6 +205,13 @@ def gp_problem(snapshot: dict) -> Problem | None:
             if best is None or score(best) >= score(current) - 1e-12:
                 return current
             current = best
+
+    if kernels.native is not None:
+        kernel = kernels.native.GpKernel(
+            [x[:, i].tolist() for i in range(x.shape[1])], y.tolist(), metric, invalid, list(primitives), list(primitives.values()), list(variables)
+        )
+        score = lru_cache(maxsize=200_000)(kernel.score)
+        climb = lru_cache(maxsize=20_000)(kernel.climb)
 
     # Replace a random branch with a fresh small one, the way subtree mutation does.
     def perturb(tree: Tree, rng: np.random.Generator) -> Tree:
