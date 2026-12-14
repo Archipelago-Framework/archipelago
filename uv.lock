@@ -30,6 +30,11 @@ dependencies = [
     { name = "scipy" },
 ]
 
+[package.optional-dependencies]
+kernels = [
+    { name = "archipelago-kernels" },
+]
+
 [package.dev-dependencies]
 dev = [
     { name = "pre-commit" },
@@ -39,11 +44,13 @@ dev = [
 
 [package.metadata]
 requires-dist = [
+    { name = "archipelago-kernels", marker = "extra == 'kernels'", directory = "rust" },
     { name = "numpy", specifier = ">=2.0" },
     { name = "pydantic", specifier = ">=2.8" },
     { name = "scikit-learn", specifier = ">=1.5" },
     { name = "scipy", specifier = ">=1.10" },
 ]
+provides-extras = ["kernels"]
 
 [package.metadata.requires-dev]
 dev = [
@@ -51,6 +58,11 @@ dev = [
     { name = "pytest" },
     { name = "ruff", specifier = "==0.17.2" },
 ]
+
+[[package]]
+name = "archipelago-kernels"
+version = "0.1.0"
+source = { directory = "rust" }
 
 [[package]]
 name = "cfgv"
