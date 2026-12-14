@@ -9,13 +9,13 @@ This module is its clustering engine. Standard search trajectory networks (STNs)
 Requires Python 3.12+
 
 ```bash
-pip install git+https://github.com/FYP-Archipelago/archipelago
+pip install git+https://github.com/Archipelago-Framework/archipelago
 ```
 
 or, in a `uv` project:
 
 ```bash
-uv add git+https://github.com/FYP-Archipelago/archipelago
+uv add git+https://github.com/Archipelago-Framework/archipelago
 ```
 
 ## Development
@@ -23,7 +23,7 @@ uv add git+https://github.com/FYP-Archipelago/archipelago
 1. Clone the repository:
 
    ```bash
-   git clone https://github.com/FYP-Archipelago/archipelago
+   git clone https://github.com/Archipelago-Framework/archipelago
    cd archipelago
    ```
 
