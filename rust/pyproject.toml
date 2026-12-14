@@ -3,6 +3,7 @@ name = "archipelago-kernels"
 version = "0.1.0"
 description = "Optional Rust kernels for the clustering and analysis engine of Archipelago: explainability platform for island-model distributed Evolutionary Algorithms"
 requires-python = ">=3.12"
+readme = "README.md"
 license = "MIT"
 
 [build-system]
