@@ -3,7 +3,6 @@ from collections import Counter, defaultdict
 from collections.abc import Callable, Iterable
 from functools import cache, lru_cache
 from hashlib import sha1
-from importlib.resources import files
 from math import isclose, isfinite
 from typing import Any
 
@@ -28,19 +27,15 @@ from .tour import tour_problem
 # Reference sampling, one reference per instance: failed kicks in a row that end a chain, and a kick cap per chain.
 PATIENCE = 50
 MAX_KICKS = 3000
-# Logged rows re-scored against a bundled instance before trusting it for a run.
+# Logged rows re-scored against the logged instance before trusting it for a run.
 CHECKED_ROWS = 8
 
 MISMATCH = "The logged scores don't match the problem instance, so its landscape can't be trusted for this run."
+UNUSABLE = "The run's logged problem is incomplete or outside what the local search handles, so there's no landscape to build."
 
-# The runner names each instance's local search in its landscape snapshot.
-PROBLEMS: dict[str, Callable[[dict], Problem | None]] = {
-    "symmetric-2-opt": tour_problem,
-    "separable-rastrigin": rastrigin_problem,
-    "penalised-knapsack-exchange-v1": knapsack_problem,
-    "coordinate-mesh-v1": box_problem,
-    "symbolic-root-edit-v1": gp_problem,
-}
+
+class Unusable(Exception):
+    pass
 
 
 def _better(maximising: bool) -> Callable[[float, float], bool]:
@@ -55,51 +50,36 @@ def _short_id(problem: Problem, point: Any) -> str:
     return sha1(problem.identify(point).encode()).hexdigest()[:12]
 
 
+# The local search for a logged problem, built from the fields the runner logs for its type.
 @lru_cache(maxsize=8)
-def _problem(snapshot_key: str) -> Problem | None:
-    snapshot = json.loads(snapshot_key)
-    build = PROBLEMS.get(snapshot.get("neighborhood"))
-    return build(snapshot) if build else None
-
-
-@cache
-def _catalogue() -> list[dict[str, Any]]:
-    return json.loads(files("archipelago").joinpath("data", "reference_instances.json").read_text(encoding="utf-8"))
-
-
-# Runs from before the runner logged landscape snapshots used stock instances, which the bundled catalogue holds.
-def _catalogue_entry(meta: RunMeta) -> dict[str, Any] | None:
-    params, algorithm = meta.reference_benchmark_params, meta.reference_algorithm_params
-    if params is None:
-        return None
-    for entry in _catalogue():
-        if entry["benchmark"] != meta.benchmark:
-            continue
-        asset = entry.get("instance_sha256")
-        if asset is None:
-            matches = meta.instance is None and params == entry["params"]
-        else:
-            # A file-backed instance is named by its hash, so its local path may differ.
-            fixed = {key: value for key, value in entry["params"].items() if key not in {"instance_file", "csv_path"}}
-            matches = meta.instance == asset and not params.keys() - entry["params"].keys() and all(params.get(k) == v for k, v in fixed.items())
-        if not matches:
-            continue
-        if "grammar" in entry and (algorithm.get("function_set") != entry["grammar"] or algorithm.get("max_depth") != entry["max_depth"]):
-            continue
-        return entry
-    return None
+def _problem(problem_key: str) -> Problem | None:
+    problem = json.loads(problem_key)
+    match problem.get("type"):
+        case "tsp":
+            return tour_problem(problem)
+        case "knapsack":
+            return knapsack_problem(problem)
+        case "symbolic-regression":
+            return gp_problem(problem)
+        case "function":
+            function = problem["function"]
+            if function == "sphere":
+                raise Unusable("The sphere is a single bowl, so its landscape is one optimum that every island ends in.")
+            if "rotation" in problem:
+                raise Unusable("The run's function is rotated, which couples its axes, and there's no local search for that yet.")
+            if function == "rastrigin":
+                return rastrigin_problem({"shift": [0.0] * len(problem["lower"]), **problem})
+            if function in ("schwefel", "ackley") and "shift" not in problem:
+                return box_problem(problem)
+    raise Unusable("There's no local search for this problem yet.")
 
 
 def _finite(value: object) -> float | None:
     return float(value) if type(value) in (int, float) and isfinite(value) else None
 
 
-# The benchmark's best possible value: the runner reports most, and stock TSP instances carry theirs in the catalogue.
 def known_optimum(meta: RunMeta) -> float | None:
-    if (value := _finite(meta.known_optimum)) is not None:
-        return value
-    entry = None if meta.landscape else _catalogue_entry(meta)
-    return _finite(entry.get("target")) if entry else None
+    return _finite(meta.known_optimum)
 
 
 def spring_layout(size: int, edges: list[tuple[int, int]]) -> np.ndarray:
@@ -128,8 +108,8 @@ def spring_layout(size: int, edges: list[tuple[int, int]]) -> np.ndarray:
 # Monotonic ILS: a chain keeps a kick only when it climbs to a strictly better optimum, and stops after PATIENCE failed kicks in a row.
 # So its last optimum is one the search could not escape, not where a budget ran out.
 @lru_cache(maxsize=8)
-def _reference(snapshot_key: str, target: float | None) -> ReferenceLon:
-    problem = _problem(snapshot_key)
+def _reference(problem_key: str, target: float | None) -> ReferenceLon:
+    problem = _problem(problem_key)
     assert problem is not None
     better = _better(problem.maximising)
     rng = np.random.default_rng(0)
@@ -193,22 +173,22 @@ def _reference(snapshot_key: str, target: float | None) -> ReferenceLon:
 
 # The run's problem, the key of its instance and its known optimum, or why there is no landscape.
 def _resolve(meta: RunMeta, rows: list[Evaluation]) -> tuple[Problem, str, float | None] | str:
-    snapshot, target = meta.landscape, meta.known_optimum
-    if not snapshot and (entry := _catalogue_entry(meta)) is not None:
-        snapshot, target = entry["snapshot"], entry.get("target", target)
-    if not snapshot:
-        return "The runner doesn't log this problem's instance, and it isn't one of the bundled stock instances."
-    if snapshot.get("neighborhood") not in PROBLEMS:
-        return "There's no local search for this problem yet."
-    if snapshot.get("function") == "sphere":
-        return "The sphere is a single bowl, so its landscape is one optimum that every island ends in."
-    snapshot_key = json.dumps(snapshot, sort_keys=True, separators=(",", ":"), allow_nan=False)
-    problem = _problem(snapshot_key)
-    if problem is None or problem.maximising != bool(meta.maximising):
+    if not meta.problem:
+        return "The run's logs don't define its problem, so there's no landscape to build."
+    try:
+        problem_key = json.dumps(meta.problem, sort_keys=True, separators=(",", ":"), allow_nan=False)
+        problem = _problem(problem_key)
+    except Unusable as reason:
+        return str(reason)
+    except (KeyError, TypeError, ValueError):
+        return UNUSABLE
+    if problem is None:
+        return UNUSABLE
+    if problem.maximising != bool(meta.maximising):
         return MISMATCH
     if not rows or any(problem.locate(row) is None for row in rows[:CHECKED_ROWS]):
         return MISMATCH
-    return problem, snapshot_key, _finite(target)
+    return problem, problem_key, known_optimum(meta)
 
 
 # The landscape view of a run: a reference LON of its problem, and the basins its island leaders sat in.
@@ -218,8 +198,8 @@ def build_optima(meta: RunMeta, evaluations: Iterable[Evaluation], pairs: Iterab
     resolved = _resolve(meta, rows)
     if isinstance(resolved, str):
         return Unavailable(detail=resolved)
-    problem, snapshot_key, target = resolved
-    reference = _reference(snapshot_key, target)
+    problem, problem_key, target = resolved
+    reference = _reference(problem_key, target)
     better = _better(problem.maximising)
     by_id = {row.individual_id: row for row in rows}
 

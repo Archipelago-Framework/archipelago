@@ -20,7 +20,6 @@ class RunInfo(BaseModel):
     maximising: bool
     budget_per_island: int | None = None
     stagnation_generations: int | None = None
-    # From the runner or the stock-instance catalogue; None when the problem has none.
     known_optimum: float | None = None
     best_island: int | None = None
 

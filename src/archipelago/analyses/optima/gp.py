@@ -122,14 +122,14 @@ def _replace(tree: Tree, path: tuple[int, ...], branch: Tree) -> Tree:
     return (*tree[:head], _replace(tree[head], tuple(rest), branch), *tree[head + 1 :])
 
 
-def gp_problem(snapshot: dict) -> Problem | None:
-    x = np.asarray(snapshot["training_x"], dtype=float)
-    y = np.asarray(snapshot["training_y"], dtype=float)
-    variables = tuple(snapshot["variables"])
-    metric = snapshot["metric"]
-    invalid = float(snapshot["invalid_fitness"])
-    max_depth = int(snapshot["max_depth"])
-    names = snapshot["primitives"]
+def gp_problem(definition: dict) -> Problem | None:
+    x = np.asarray(definition["training_x"], dtype=float)
+    y = np.asarray(definition["training_y"], dtype=float)
+    variables = tuple(definition["variables"])
+    metric = definition["metric"]
+    invalid = float(definition["invalid_fitness"])
+    max_depth = int(definition["max_depth"])
+    names = definition["primitives"]
     if (
         x.shape != (y.size, len(variables))
         or y.ndim != 1
@@ -144,7 +144,7 @@ def gp_problem(snapshot: dict) -> Problem | None:
         or not names
         or any(name not in UNARY and name not in BINARY for name in names)
     ):
-        raise ValueError("Invalid symbolic objective snapshot")
+        raise ValueError("Invalid symbolic regression definition")
     primitives = {name: 1 if name in UNARY else 2 for name in names}
     terminals = (*variables, "-1", "0", "1")
     columns = {name: x[:, i] for i, name in enumerate(variables)}

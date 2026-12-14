@@ -16,9 +16,9 @@ def canonical(tour: tuple[int, ...]) -> tuple[int, ...]:
     return min(forward, (0, *reversed(forward[1:])))
 
 
-def tour_problem(snapshot: dict) -> Problem | None:
+def tour_problem(definition: dict) -> Problem | None:
     try:
-        distances = np.asarray(snapshot["distances"], dtype=np.float64)
+        distances = np.asarray(definition["distances"], dtype=np.float64)
     except (KeyError, TypeError, ValueError, OverflowError):
         return None
     if distances.ndim != 2 or distances.shape[0] < 4 or distances.shape[0] != distances.shape[1]:

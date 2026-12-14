@@ -1,6 +1,8 @@
 from math import cos, dist, isclose, pi, sin
 from typing import Any
 
+import pytest
+
 from archipelago.analyses.migration_outcomes import build_migration_outcomes
 from archipelago.analyses.optima import build_optima
 from archipelago.models import Optima, Unavailable
@@ -33,7 +35,7 @@ def _row(island: int, index: int, generation: int, name: str, fitness: float, ge
     }
 
 
-def _tsp_run(scramble_offset: float = 0.0):
+def _tsp_run(scramble_offset: float = 0.0, problem: dict[str, Any] | None = None):
     scrambled = [0, 2, 4, 6, 1, 3, 5, 7]
     rows = [
         _row(0, 0, 0, "t0", _length(scrambled) + scramble_offset, scrambled, "permutation", []),
@@ -48,7 +50,7 @@ def _tsp_run(scramble_offset: float = 0.0):
             "datasets": {
                 "maximising": False,
                 "known_optimum": _length(RIM),
-                "landscape": {"neighborhood": "symmetric-2-opt", "distances": DISTANCES},
+                "problem": problem or {"type": "tsp", "distances": DISTANCES},
             },
         },
         {"type": "island_start", "island_id": 0, "genome_encoding": "permutation"},
@@ -78,6 +80,22 @@ def test_lon_is_unavailable_when_the_logged_scores_dont_match_the_instance() -> 
 
     assert isinstance(lon, Unavailable)
     assert "don't match" in lon.detail
+
+
+@pytest.mark.parametrize(
+    ("problem", "reason"),
+    [
+        ({"type": "function", "function": "rosenbrock", "lower": [-5.0], "upper": [5.0], "parameters": {}}, "no local search"),
+        ({"type": "function", "function": "rastrigin", "lower": [-5.0], "upper": [5.0], "parameters": {}, "rotation": [[1.0]]}, "rotated"),
+        ({"type": "tsp"}, "incomplete"),
+    ],
+)
+def test_lon_says_why_it_cant_rebuild_the_logged_problem(problem: dict[str, Any], reason: str) -> None:
+    run = _tsp_run(problem=problem)
+    lon = build_optima(run.meta, run.evaluations, run.meta.migrations)
+
+    assert isinstance(lon, Unavailable)
+    assert reason in lon.detail
 
 
 def test_a_descendant_counts_only_until_the_next_delivery_reaches_the_island() -> None:
