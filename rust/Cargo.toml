@@ -10,6 +10,7 @@ crate-type = ["cdylib"]
 [dependencies]
 pyo3 = { version = "0.25", features = ["abi3-py312"] }
 numpy = "0.25"
+rayon = "1"
 blake2b_simd = "1"
 
 [profile.release]
