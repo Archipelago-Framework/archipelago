@@ -505,7 +505,7 @@ class IslandDepth(BaseModel):
     deeper_than: int
 
 
-# The landscape view of a run: a reference LON of its problem, and the basins its island leaders sat in.
+# The Optima view of a run: a reference LON of its problem, and the basins its island leaders sat in.
 class Optima(BaseModel):
     status: Literal["ready"] = "ready"
     problem: str

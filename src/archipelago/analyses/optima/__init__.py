@@ -30,8 +30,8 @@ MAX_KICKS = 3000
 # Logged rows re-scored against the logged instance before trusting it for a run.
 CHECKED_ROWS = 8
 
-MISMATCH = "The logged scores don't match the problem instance, so its landscape can't be trusted for this run."
-UNUSABLE = "The run's logged problem is incomplete or outside what the local search handles, so there's no landscape to build."
+MISMATCH = "The logged scores don't match the problem instance, so its optima network can't be trusted for this run."
+UNUSABLE = "The run's logged problem is incomplete or outside what the local search handles, so there's no optima network to build."
 
 
 class Unusable(Exception):
@@ -64,7 +64,7 @@ def _problem(problem_key: str) -> Problem | None:
         case "function":
             function = problem["function"]
             if function == "sphere":
-                raise Unusable("The sphere is a single bowl, so its landscape is one optimum that every island ends in.")
+                raise Unusable("The sphere is a single bowl, so its optima network is one optimum that every island ends in.")
             if "rotation" in problem:
                 raise Unusable("The run's function is rotated, which couples its axes, and there's no local search for that yet.")
             if function == "rastrigin":
@@ -171,10 +171,10 @@ def _reference(problem_key: str, target: float | None) -> ReferenceLon:
     )
 
 
-# The run's problem, the key of its instance and its known optimum, or why there is no landscape.
+# The run's problem, the key of its instance and its known optimum, or why there is no optima network.
 def _resolve(meta: RunMeta, rows: list[Evaluation]) -> tuple[Problem, str, float | None] | str:
     if not meta.problem:
-        return "The run's logs don't define its problem, so there's no landscape to build."
+        return "The run's logs don't define its problem, so there's no optima network to build."
     try:
         problem_key = json.dumps(meta.problem, sort_keys=True, separators=(",", ":"), allow_nan=False)
         problem = _problem(problem_key)
@@ -191,7 +191,7 @@ def _resolve(meta: RunMeta, rows: list[Evaluation]) -> tuple[Problem, str, float
     return problem, problem_key, known_optimum(meta)
 
 
-# The landscape view of a run: a reference LON of its problem, and the basins its island leaders sat in.
+# The Optima view of a run: a reference LON of its problem, and the basins its island leaders sat in.
 def build_optima(meta: RunMeta, evaluations: Iterable[Evaluation], pairs: Iterable[tuple[str, str]]) -> Optima | Unavailable:
     rows = sorted((row for row in evaluations if isfinite(row.fitness)), key=lambda row: (row.island_id, row.eval_index, row.seq))
     pairs = tuple(dict.fromkeys(pairs))
