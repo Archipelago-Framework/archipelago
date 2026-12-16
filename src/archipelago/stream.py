@@ -64,7 +64,7 @@ from .records import (
 )
 from .result import build_result, history_columns, island_bests, island_entries, migration_routes, pipeline, row_warnings, run_info
 from .search.delta import Sent, diff
-from .search.layout import Projection, fit, layout_info, transform
+from .search.layout import Projection, fit, jaccard_layout, layout_info, transform
 from .search.stages.birch import StreamBirch
 from .search.stages.calibrate import neighbour_distance, pair_distance
 from .search.stages.denstream import StreamDenStream
@@ -165,6 +165,7 @@ class ClusterStream:
 
         self._state: GraphState | None = None
         self._projection: Projection | None = None
+        self._tsp_reference: np.ndarray | None = None
         self._sent = Sent()
         self._refit = False
         self._checkpoints: list[dict[str, Any]] = []
@@ -215,7 +216,11 @@ class ClusterStream:
             meta=meta,
             islands=sorted(set(meta.started_islands) | set(self._span)),
             maximising=self._maximising if self._warmed else meta.maximising,
-            search=Search(graph=graph, layout=layout_info(self._projection), pipeline=self._pipeline(diagnostics, len(graph.nodes.id))),
+            search=Search(
+                graph=graph,
+                layout=layout_info(self._projection, jaccard_layout(meta, self._state, graph.nodes.id, self._store, self._tsp_reference)),
+                pipeline=self._pipeline(diagnostics, len(graph.nodes.id)),
+            ),
             bests=bests,
             best_island=best_island,
             evaluations=self._released,
@@ -385,6 +390,9 @@ class ClusterStream:
         self._state = GraphState(maximising=meta.maximising, weighted=config.denstream)
         self._projection, coords = fit(matrix, self._store.metric, config.seed)
         self._process(rows, coords, stored=True, warm=finishing)
+        if meta.benchmark == "tsp":
+            n = self._state.nodes
+            self._tsp_reference = self._state.coord_sum[:n] / self._state.visits[:n, None]
         self._warmed = True
         self._refit = True
 
@@ -599,6 +607,9 @@ class ClusterStream:
         delta = diff(self._sent, cols, state.nodes, state.edges, state.migrations, refit)
         diagnostics = self._diagnostics(final=False)
         run, islands, history = self._progress(cols)
+        positions = None
+        if self._tsp_reference is not None:
+            positions = jaccard_layout(run_meta(self._log), state, cols["id"].tolist(), self._store, self._tsp_reference)
         self._elapsed += time.perf_counter() - started
         return Update.model_construct(
             status="live",
@@ -608,7 +619,7 @@ class ClusterStream:
             history=history,
             search=SearchDelta.model_construct(
                 graph=delta,
-                layout=layout_info(self._projection) if refit else None,
+                layout=layout_info(self._projection, positions) if refit or positions is not None else None,
                 pipeline=self._pipeline(diagnostics, int(cols["id"].size)),
             ),
             migration=MigrationDelta(routes=migration_routes(self._log.route_migrants)),
