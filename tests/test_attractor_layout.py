@@ -30,10 +30,11 @@ def test_original_axes_keep_positions_in_benchmark_units(encoding, genomes, coor
 
     assert positions == coords
     assert (info.method, info.x_axis, info.y_axis, info.original_dimension) == ("original", "x1", y_axis, dimension)
-    assert (info.normalisation, info.coordinate_scaling, info.representation) == ("raw-units", "none", encoding)
+    assert (info.normalisation, info.representation) == ("raw-units", encoding)
+    assert info.variance_kept is None
 
 
-def test_high_dimensional_layout_fits_bounded_positions_once_with_explicit_mds(monkeypatch: pytest.MonkeyPatch) -> None:
+def test_high_dimensional_layout_fits_bounded_positions_once_with_pca_at_uniform_scale(monkeypatch: pytest.MonkeyPatch) -> None:
     params = {"dimension": 4, "lower": -5.0, "upper": 5.0}
     points = np.array([[-5, -3, 0, 4], [0, 5, 5, 5], [5, 0, -5, -3], [2, 1, 0, -2]], dtype=float)
     genomes = [{"x": point, "sigma": [i + 1]} for i, point in enumerate(points.tolist())]
@@ -48,12 +49,15 @@ def test_high_dimensional_layout_fits_bounded_positions_once_with_explicit_mds(m
     info, positions = layout.build_layout(representatives, "real_vector_sigma", params, seed=5)
 
     [(features, metric, seed, method)] = calls
-    assert (metric, seed, method) == (Metric.L2, 5, "mds")
+    assert (metric, seed, method) == (Metric.L2, 5, None)
     assert np.array_equal(features, (points + 5) / 10)
-    _, expected = fit(features, metric, seed, method="mds")
-    assert np.allclose(positions, expected[:, :2])
-    assert (info.method, info.x_axis, info.y_axis) == ("mds", "MDS 1", "MDS 2")
-    assert (info.original_dimension, info.normalisation, info.coordinate_scaling, info.seed) == (4, "benchmark-bounds", "axis-min-max", 5)
+    # Both axes are scaled by the wider one's span, so the narrower axis keeps its share of the width.
+    projection, expected = fit(features, metric, seed)
+    span = projection.span[:2]
+    assert np.allclose(positions, expected[:, :2] * span / span.max())
+    assert (info.method, info.x_axis, info.y_axis) == ("pca", "PCA 1", "PCA 2")
+    assert (info.original_dimension, info.normalisation, info.seed) == (4, "benchmark-bounds", 5)
+    assert info.variance_kept == projection.variance_kept_2d
     assert layout.build_layout(representatives, "real_vector_sigma", params, seed=5) == (info, positions)
 
 
@@ -71,7 +75,7 @@ def test_discrete_layout_uses_the_existing_representation_feature_metric(encodin
     assert len(positions) == 2 and positions[0] != positions[1]
     assert np.isfinite(positions).all()
     assert (info.method, info.feature_metric, info.original_dimension, info.representation) == (method, metric, dimension, encoding)
-    assert (info.normalisation, info.coordinate_scaling) == ("feature-adapter", "axis-min-max")
+    assert info.normalisation == "feature-adapter"
 
 
 def test_projected_empty_single_and_identical_features_have_finite_layouts(monkeypatch: pytest.MonkeyPatch) -> None:
@@ -80,12 +84,12 @@ def test_projected_empty_single_and_identical_features_have_finite_layouts(monke
 
     monkeypatch.setattr(layout, "fit", unexpected_fit)
     info, positions = layout.build_layout([], "real_vector", {"dimension": 3}, seed=0)
-    assert (info.method, info.original_dimension, info.normalisation, positions) == ("mds", 3, "raw-units", [])
-    assert layout.build_layout([], None, {}, seed=0)[0].method == "none"
+    assert (info.method, info.original_dimension, info.normalisation, positions) == ("pca", 3, "raw-units", [])
+    assert layout.build_layout([], "real_vector", {}, seed=0)[0].method == "none"
 
     representatives = _representatives("real_vector", [[1.0, 2.0, 3.0]], {})
-    single, one = layout.build_layout(representatives, None, {}, seed=0)
-    assert (single.method, single.representation, single.original_dimension, one) == ("mds", "real_vector", 3, [(0.0, 0.0)])
+    single, one = layout.build_layout(representatives, "real_vector", {}, seed=0)
+    assert (single.method, single.representation, single.original_dimension, one) == ("pca", "real_vector", 3, [(0.0, 0.0)])
 
     # A rotated tour has a distinct decoded location and the same undirected edge features.
     representatives = _representatives("permutation", [[0, 1, 2, 3], [1, 2, 3, 0]], {})

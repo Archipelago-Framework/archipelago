@@ -184,6 +184,8 @@ class LineageCoverage(BaseModel):
 # The two games have different empty values, so their Shapley values must not be added together.
 class ShapleyAttribution(BaseModel):
     status: Literal["ready"] = "ready"
+    # Gains in orders of magnitude (log) or in fitness
+    scale: Literal["log", "linear"]
     baseline_fitness: float
     observed_best_fitness: float
     supported_best_fitness: float
@@ -216,7 +218,6 @@ class AttractorEpisode(BaseModel):
     escape_id: str | None = None
     escape_fitness: float | None = None
     termination_reason: str | None = None
-    target_reached: bool | None = None
 
 
 class AttractorNode(BaseModel):
@@ -272,11 +273,11 @@ class AttractorLayout(BaseModel):
     method: Literal["original", "pca", "mds", "none"]
     x_axis: str
     y_axis: str
-    representation: str | None
+    representation: str
     original_dimension: int | None
     feature_metric: Literal["l2", "hamming", "jaccard"] | None
     normalisation: Literal["benchmark-bounds", "raw-units", "feature-adapter", "none"]
-    coordinate_scaling: Literal["axis-min-max", "none"]
+    variance_kept: float | None
     seed: int
 
 
@@ -286,9 +287,6 @@ class AttractorIslandIssue(BaseModel):
 
 
 class AttractorCoverage(BaseModel):
-    # Identical deliveries are counted once. Conflicting payloads share one evaluation key.
-    observed_evaluations: int
-    unique_evaluations: int
     included_islands: list[int]
     excluded_islands: list[AttractorIslandIssue]
     tail_warnings: list[AttractorIslandIssue]
@@ -310,10 +308,9 @@ class AttractorSummary(BaseModel):
 
 class AttractorAnalysis(BaseModel):
     status: Literal["ready"] = "ready"
-    scope: Literal["per-island"] = "per-island"
     settings: AttractorConfig
     maximising: bool
-    matching_rule: Literal["representative-linf-v1", "exact-decoded-v1"]
+    matching_rule: Literal["representative-linf", "exact-decoded"]
     layout: AttractorLayout
     coverage: AttractorCoverage
     summary: AttractorSummary
@@ -327,11 +324,70 @@ class AttractorAnalysis(BaseModel):
     elapsed_seconds: float
 
 
+class LineageShare(BaseModel):
+    island_id: int
+    share: float
+
+
+# Ancestry share that sat on `source` at column `step` and on `destination` at column step + 1, split by founder island.
+class LineageFlow(BaseModel):
+    step: int
+    source: int
+    destination: int
+    founder: int
+    share: float
+
+
+# What happened at a step of a dominant lineage worth marking.
+type LineageMoment = Literal["founder", "migration", "improvement", "best"]
+
+
+# One individual on the best's dominant lineage, with the share of the best that passed through it.
+# others is what its other parents passed on of the best, by their island.
+class LineageStep(BaseModel):
+    individual_id: str
+    island_id: int
+    generation: int
+    fitness: float
+    operator: str | None
+    share: float
+    others: list[LineageShare]
+    # Its founder, every move between islands, the steps that improved most on the step before, and the best.
+    moments: list[LineageMoment]
+
+
+class BestLineage(BaseModel):
+    status: Literal["ready"] = "ready"
+    island_id: int
+    # Evaluations in the best's ancestry, the best included.
+    ancestry_size: int
+    # Sorted by share, largest first; the shares sum to one.
+    founders: list[LineageShare]
+    # The generations the flows are sampled at, from 0 to the best's generation.
+    columns: list[int]
+    flows: list[LineageFlow]
+    # Migrants in the best's ancestry.
+    migration_count: int
+    # Foreign shares of the other individuals the best's island evaluated in the best's generation, ascending.
+    cohort_foreign_shares: list[float]
+    # Their exact average, taken before the shares are thinned; None when the best had no generation-mates.
+    cohort_mean: float | None
+    # From a founder to the best, each step the parent that carries the most of the one after it.
+    dominant_lineage: list[LineageStep]
+
+
+type IslandLineage = Annotated[BestLineage | ExplainabilityAnalysisUnavailable, Field(discriminator="status")]
+
+
+class LineageAttribution(BaseModel):
+    status: Literal["ready"] = "ready"
+    islands: dict[int, IslandLineage]
+
+
 class Explainability(BaseModel):
     shapley: Annotated[ShapleyAttribution | ExplainabilityAnalysisUnavailable, Field(discriminator="status")]
-    attractors: Annotated[AttractorAnalysis | ExplainabilityAnalysisUnavailable, Field(discriminator="status")] = Field(
-        default_factory=lambda: ExplainabilityAnalysisUnavailable(detail="Attractor analysis was not recorded for this result")
-    )
+    attractors: Annotated[AttractorAnalysis | ExplainabilityAnalysisUnavailable, Field(discriminator="status")]
+    lineage: Annotated[LineageAttribution | ExplainabilityAnalysisUnavailable, Field(discriminator="status")]
 
 
 # Migrants that went from one island to another, counted from the migration events.

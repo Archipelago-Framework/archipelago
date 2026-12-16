@@ -1,11 +1,8 @@
 from __future__ import annotations
 
-import hashlib
-import json
-import time
 from collections import defaultdict
 from collections.abc import Iterator, Sequence
-from dataclasses import dataclass, field
+from dataclasses import dataclass
 from math import isfinite
 
 from ...config import AttractorConfig
@@ -13,41 +10,6 @@ from ...models import AttractorCoverage, AttractorEpisode, AttractorIslandIssue,
 from ...records import Evaluation, RunMeta
 
 MAX_EPISODES = 5_000  # Bounds the size of the episode, node and edge tables.
-
-
-@dataclass
-class EvaluationDeliveries:
-    """Track payloads before streaming drops repeat delivery keys."""
-
-    first: dict[tuple[int, int], bytes] = field(default_factory=dict)
-    conflicts: dict[tuple[int, int], set[bytes]] = field(default_factory=dict)
-    elapsed_seconds: float = 0.0
-    error: str | None = None
-
-    def observe(self, row: Evaluation) -> bool:
-        key = (row.island_id, row.seq)
-        payload = json.dumps(row, sort_keys=True, separators=(",", ":")).encode()
-        fingerprint = hashlib.blake2b(payload, digest_size=16).digest()
-        first = self.first.get(key)
-        if first is None:
-            self.first[key] = fingerprint
-            return True
-        if first != fingerprint:
-            self.conflicts.setdefault(key, set()).add(fingerprint)
-        return False
-
-    def observe_streamed(self, row: Evaluation) -> None:
-        if self.error is not None:
-            return
-        started = time.perf_counter()
-        try:
-            self.observe(row)
-        except Exception as error:  # noqa: BLE001 - analysis diagnostics must not interrupt clustering
-            self.error = f"could not check streamed evaluation deliveries: {error}"
-            self.first.clear()
-            self.conflicts.clear()
-        finally:
-            self.elapsed_seconds += time.perf_counter() - started
 
 
 @dataclass(frozen=True)
@@ -97,7 +59,6 @@ def _stall(
             escape_id=endpoint.individual_id if completed else None,
             escape_fitness=endpoint.fitness if completed else None,
             termination_reason=reason,
-            target_reached=True if reason == "target_fitness_reached" else None,
         ),
         incumbent,
     )
@@ -125,22 +86,14 @@ def detect_episodes(
     evaluations: Sequence[Evaluation],
     meta: RunMeta,
     settings: AttractorConfig,
-    deliveries: EvaluationDeliveries | None = None,
 ) -> tuple[list[Stall], AttractorCoverage]:
+    # Batch input can hold redelivered rows, so only each row's first delivery counts.
     rows_by_island: dict[int, list[Evaluation]] = defaultdict(list)
-    if deliveries is None:
-        deliveries = EvaluationDeliveries()
-        for row in evaluations:
-            if deliveries.observe(row):
-                rows_by_island[row.island_id].append(row)
-    else:
-        # The stream already passed only the first delivery of each evaluation key.
-        for row in evaluations:
+    seen: set[tuple[int, int]] = set()
+    for row in evaluations:
+        if (row.island_id, row.seq) not in seen:
+            seen.add((row.island_id, row.seq))
             rows_by_island[row.island_id].append(row)
-
-    conflicts: dict[int, int] = {}
-    for island, seq in sorted(deliveries.conflicts):
-        conflicts.setdefault(island, seq)
 
     stalls: list[Stall] = []
     included: list[int] = []
@@ -151,9 +104,7 @@ def detect_episodes(
         rows = rows_by_island[island]
         rows.sort(key=lambda row: row.eval_index)
         end = meta.island_ends.get(island)
-        if island in conflicts:
-            issue = f"Conflicting deliveries for sequence {conflicts[island]}"
-        elif not rows and (end is None or end.evaluations_total != 0):
+        if not rows and (end is None or end.evaluations_total != 0):
             issue = "No evaluation records were observed"
         else:
             issue = _prefix_issue(rows)
@@ -176,10 +127,7 @@ def detect_episodes(
                 raise ValueError(f"More than {MAX_EPISODES:,} stall episodes qualified. Increase the minimum stall evaluations and rerun.")
             stalls.append(stall)
 
-    unique = len(deliveries.first)
     return stalls, AttractorCoverage(
-        observed_evaluations=unique + sum(map(len, deliveries.conflicts.values())),
-        unique_evaluations=unique,
         included_islands=included,
         excluded_islands=excluded,
         tail_warnings=tail_warnings,

@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+from collections.abc import Mapping
 from dataclasses import dataclass
 from typing import Any
 
@@ -23,7 +24,7 @@ class Representative:
     episode: AttractorEpisode
 
 
-def expected_dimension(encoding: str | None, params: dict[str, Any]) -> int | None:
+def expected_dimension(encoding: str, params: dict[str, Any]) -> int | None:
     if encoding == genome.EXPRESSION_TREE:
         return None
     name = {genome.BITSTRING: "num_items", genome.PERMUTATION: "num_cities"}.get(encoding, "dimension")
@@ -95,8 +96,9 @@ class _ContinuousGroup:
         self.representatives.append(representative)
 
 
-def assign_locations(stalls: list[Stall], params: dict[str, Any], epsilon: float) -> list[Representative]:
+def assign_locations(stalls: list[Stall], params: dict[str, Any], epsilon: float) -> tuple[list[Representative], dict[str, str]]:
     representatives: list[Representative] = []
+    nodes: dict[str, str] = {}
     continuous: dict[str, _ContinuousGroup] = {}
     discrete: dict[tuple[str, str | tuple[int, ...]], Representative] = {}
     for stall in sorted(stalls, key=lambda s: (s.episode.island_id, s.episode.start_eval, s.episode.incumbent_id)):
@@ -117,6 +119,7 @@ def assign_locations(stalls: list[Stall], params: dict[str, Any], epsilon: float
             point = np.asarray(location, dtype=np.float64)
             if group is None:
                 group = continuous[encoding] = _ContinuousGroup(len(point))
+            # A stall joins the first location within epsilon, so each location is represented by the first stall found there.
             representative = group.nearest(point, epsilon)
             if representative is None:
                 group.add(point, new)
@@ -126,6 +129,10 @@ def assign_locations(stalls: list[Stall], params: dict[str, Any], epsilon: float
             representative = discrete.setdefault(key, new)
         if representative is new:
             representatives.append(new)
-        episode.node_id = representative.id
-        episode.location_status = "located"
-    return representatives
+        nodes[episode.id] = representative.id
+    return representatives, nodes
+
+
+def with_location(episode: AttractorEpisode, nodes: Mapping[str, str]) -> AttractorEpisode:
+    node_id = nodes.get(episode.id)
+    return episode if node_id is None else episode.model_copy(update={"node_id": node_id, "location_status": "located"})
