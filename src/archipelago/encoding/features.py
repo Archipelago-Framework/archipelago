@@ -8,6 +8,7 @@ from typing import Any, Protocol
 
 import numpy as np
 
+from .. import kernels
 from ..records import Evaluation, Run
 from . import genome as genome_mod
 from .hashing import feature_hash, hash_tokens
@@ -89,6 +90,8 @@ class PermutationAdapter:
         self.seed = seed
 
     def encode(self, genome: Any) -> tuple[np.ndarray, np.ndarray | None]:
+        if kernels.native is not None:
+            return kernels.native.tour_features(genome, self.num_cities, self.seed, self.dimension)
         tour = np.asarray(genome, dtype=np.int64)
         nxt = np.concatenate((tour[1:], tour[:1]))
         low = np.minimum(tour, nxt)
@@ -145,7 +148,11 @@ class ExpressionTreeAdapter:
         self.seed = seed
 
     def encode(self, genome: Any) -> tuple[np.ndarray, np.ndarray | None]:
-        shingles = subtree_shingles(str(genome))
+        text = str(genome)
+        # The kernel tokenises ASCII only, where the regex's \d means 0-9.
+        if kernels.native is not None and text.isascii():
+            return kernels.native.tree_features(text, self.seed, self.dimension)
+        shingles = subtree_shingles(text)
         ids = sorted_unique(hash_tokens([s.encode() for s in shingles], self.seed))
         return feature_hash(ids, self.dimension, self.seed), ids
 

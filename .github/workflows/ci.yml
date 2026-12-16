@@ -6,8 +6,8 @@ on:
     branches: [main]
 
 jobs:
-  code-quality:
-    name: Code Quality
+  python-quality:
+    name: Code Quality (Python)
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v4
@@ -18,13 +18,37 @@ jobs:
       - run: uv run ruff check .
       - run: uv run ruff format --check .
 
-  test:
-    name: Tests
+  rust-quality:
+    name: Code Quality (Rust)
     runs-on: ubuntu-latest
+    defaults:
+      run:
+        working-directory: rust
+    steps:
+      - uses: actions/checkout@v4
+      - uses: dtolnay/rust-toolchain@stable
+        with:
+          components: rustfmt, clippy
+      - run: cargo fmt --check
+      - run: cargo clippy --release --locked -- -D warnings
+
+  test:
+    name: Tests (${{ matrix.name }})
+    runs-on: ubuntu-latest
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - name: Python only
+            extra: ""
+          - name: with Rust kernels
+            extra: "--extra kernels"
     steps:
       - uses: actions/checkout@v4
       - uses: astral-sh/setup-uv@v6
         with:
           python-version: "3.12"
-      - run: uv sync --group dev
-      - run: uv run pytest -q
+      - uses: dtolnay/rust-toolchain@stable
+        if: matrix.extra != ''
+      - run: uv sync --group dev ${{ matrix.extra }}
+      - run: uv run --no-sync pytest -q
