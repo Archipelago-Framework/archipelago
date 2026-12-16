@@ -41,9 +41,9 @@ def _steepest[Key](point: Key, better_step: Callable[[Key], Key | None]) -> Key:
     return point
 
 
-def knapsack_problem(snapshot: dict) -> Problem | None:
-    values, weights = (np.asarray(snapshot[key], dtype=float) for key in ("values", "weights"))
-    capacity, penalty = float(snapshot["capacity"]), float(snapshot["penalty"])
+def knapsack_problem(definition: dict) -> Problem | None:
+    values, weights = (np.asarray(definition[key], dtype=float) for key in ("values", "weights"))
+    capacity, penalty = float(definition["capacity"]), float(definition["penalty"])
     if (
         values.ndim != 1
         or not 1 <= values.size <= 500
@@ -262,10 +262,10 @@ def _ackley_problem(box: Box) -> Problem:
     )
 
 
-def box_problem(snapshot: dict) -> Problem | None:
-    name = snapshot["function"]
-    lower, upper = (np.asarray(snapshot[key], dtype=float) for key in ("lower", "upper"))
-    parameters = snapshot["parameters"]
+def box_problem(definition: dict) -> Problem | None:
+    name = definition["function"]
+    lower, upper = (np.asarray(definition[key], dtype=float) for key in ("lower", "upper"))
+    parameters = definition["parameters"]
     if (
         name not in {"schwefel", "ackley"}
         or lower.ndim != 1
@@ -316,9 +316,9 @@ def _rastrigin_axis(lower: float, upper: float) -> tuple[np.ndarray, np.ndarray]
 
 
 # The runner's Rastrigin, shifted so its optimum can sit anywhere in the box.
-def rastrigin_problem(snapshot: dict) -> Problem | None:
+def rastrigin_problem(definition: dict) -> Problem | None:
     try:
-        shift, lower, upper = (np.asarray(snapshot[key], dtype=float) for key in ("shift", "lower", "upper"))
+        shift, lower, upper = (np.asarray(definition[key], dtype=float) for key in ("shift", "lower", "upper"))
     except (KeyError, TypeError, ValueError, OverflowError):
         return None
     if shift.ndim != 1 or not 1 <= shift.size <= 100 or any(x.shape != shift.shape or not np.isfinite(x).all() for x in (shift, lower, upper)):

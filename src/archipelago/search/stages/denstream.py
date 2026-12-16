@@ -6,13 +6,13 @@ from typing import Any
 import numpy as np
 from sklearn.cluster import DBSCAN
 
-from ..config import (
+from ...config import (
     CALIBRATION_SAMPLE_SIZE,
     HALF_LIFE_FRACTION,
     NEIGHBOUR_PERCENTILE,
     Config,
 )
-from ..encoding.features import FeatureSet
+from ...encoding.features import FeatureSet
 from .calibrate import neighbour_distance
 from .cf import radius_if_added
 

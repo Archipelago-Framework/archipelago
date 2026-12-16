@@ -4,15 +4,12 @@ from collections.abc import Callable, Iterable
 from dataclasses import dataclass
 from itertools import groupby
 from math import isfinite
-from typing import Literal
 
-from ..models import MigrationOutcome, MigrationOutcomes
+from ..models import MigrationOutcomes, UnknownReason
 from ..records import Evaluation, RunMeta, pre_receipt_leader
 
 # Generations after an arrival at which the receiving island's leader is checked for the migrant's genes.
 LEADER_WINDOW = 3
-
-UnknownReason = Literal["no_window", "several_deliveries", "another_migration", "no_leader", "no_lineage"]
 
 
 @dataclass(frozen=True)
@@ -154,17 +151,30 @@ def build_migration_outcomes(meta: RunMeta, evaluations: Iterable[Evaluation], p
         response = responses.get(arrival_id)
         leader = response.before if response else None
         outcomes.append(
-            MigrationOutcome(
-                generation=row.generation,
-                source=source.island_id,
-                target=row.island_id,
-                migrant=row.fitness,
-                baseline=leader.fitness if leader else best_so_far[arrival_id],
-                baseline_kind="leader" if leader else "best_so_far",
-                descendant_before_next=until_next.get(arrival_id),
-                reached_leader=response.reached if response else None,
-                unknown_reason=response.reason if response else "no_lineage",
-                leader_after=response.after.fitness if response and response.after else None,
+            (
+                row.generation,
+                row.island_id,
+                source.island_id,
+                row.fitness,
+                leader.fitness if leader else best_so_far[arrival_id],
+                "leader" if leader else "best_so_far",
+                until_next.get(arrival_id),
+                response.reached if response else None,
+                response.reason if response else "no_lineage",
+                response.after.fitness if response and response.after else None,
             )
         )
-    return MigrationOutcomes(outcomes=sorted(outcomes, key=lambda outcome: (outcome.generation, outcome.target, outcome.source)))
+    outcomes.sort(key=lambda outcome: outcome[:3])
+    names = (
+        "generation",
+        "target",
+        "source",
+        "migrant",
+        "baseline",
+        "baseline_kind",
+        "descendant_before_next",
+        "reached_leader",
+        "unknown_reason",
+        "leader_after",
+    )
+    return MigrationOutcomes.model_construct(**{name: [outcome[i] for outcome in outcomes] for i, name in enumerate(names)})

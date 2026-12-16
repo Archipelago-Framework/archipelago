@@ -2,11 +2,11 @@ import random
 from collections.abc import Callable, Sequence
 from math import comb, log10, sqrt
 
-from ..convergence import log_scale
-from ..models import LineageCoverage, Player, RunInfo, ShapleyAttribution, ShapleyCoalition, ShapleyGame, ShapleyPlayer, ShapleyStep
-from .rows import LineageRow, ancestry_masks, build_graph
+from ..errors import AnalysisError
+from ..models import Attribution, LineageCoverage, Player, RunInfo, ShapleyCoalition, ShapleyGame, ShapleyPlayer, ShapleyStep
+from .ancestry import Node, ancestry_masks
+from .convergence import log_scale
 
-MAX_ROWS = 300_000  # bounds analysis time
 MAX_SAMPLING_WORK = 50_000_000  # candidate checks per sampled game, a few seconds at most
 EXACT_MAX_PLAYERS = 10  # larger games are sampled; exact cost grows as 2^n * n
 SAMPLES = 1024  # player orders sampled per larger game
@@ -15,14 +15,11 @@ EXAMPLES = 6  # example player orders kept for the UI
 
 # Splits the run's improvement over its best founder between islands, and separately between migration routes.
 # An individual's gain counts towards a group only if every island (or route) in its ancestry is in the group.
-def attribute_improvement(rows: Sequence[LineageRow], run: RunInfo) -> ShapleyAttribution:
-    if not rows or len(rows) > MAX_ROWS:
-        raise ValueError(f"Expected between 1 and {MAX_ROWS:,} evaluation records.")
-    nodes = build_graph(rows)
+def attribute_improvement(nodes: dict[str, Node], run: RunInfo) -> Attribution:
     best = max if run.maximising else min
     founders = [node.fitness for node in nodes.values() if node.founder]
     if not founders:
-        raise ValueError("No explicit initial-population records; cannot define the baseline.")
+        raise AnalysisError("The run didn't log its initial population, so there's no baseline to measure improvement against.")
     baseline = best(founders)
 
     islands = sorted({node.island for node in nodes.values()})
@@ -47,7 +44,7 @@ def attribute_improvement(rows: Sequence[LineageRow], run: RunInfo) -> ShapleyAt
         listed = ", ".join(f"{reason}: {count}" for reason, count in reasons if count)
         warnings.append(f"{excluded} evaluations lack fully resolved ancestry and are excluded ({listed}).")
 
-    return ShapleyAttribution(
+    return Attribution(
         scale="log" if log else "linear",
         baseline_fitness=baseline,
         observed_best_fitness=best(node.fitness for node in nodes.values()),
@@ -70,7 +67,7 @@ def shapley_values(
         best[mask] = max(best.get(mask, 0.0), gain)
     exact = n <= EXACT_MAX_PLAYERS
     if not exact and len(best) * min(samples * n, 1 << n) > MAX_SAMPLING_WORK:
-        raise ValueError("Estimated permutation-sampling work exceeds the Shapley resource limit.")
+        raise AnalysisError("This run is too large to estimate Shapley attribution for.")
 
     value: Callable[[int], float]
     if exact:

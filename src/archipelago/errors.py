@@ -9,3 +9,7 @@ class SchemaError(ClusteringError):
 
 class UnsupportedEncoding(ClusteringError):
     pass
+
+
+class AnalysisError(ValueError):
+    pass

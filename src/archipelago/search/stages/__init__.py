@@ -5,8 +5,8 @@ from typing import Any, Protocol
 
 import numpy as np
 
-from ..config import Config
-from ..encoding.features import FeatureSet
+from ...config import Config
+from ...encoding.features import FeatureSet
 from .birch import BatchBirch
 from .denstream import BatchDenStream
 from .lsh import BatchLSH

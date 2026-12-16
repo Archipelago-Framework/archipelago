@@ -5,7 +5,7 @@ import math
 import numpy as np
 
 from archipelago.config import Config
-from archipelago.stages.denstream import StreamDenStream
+from archipelago.search.stages.denstream import StreamDenStream
 
 
 def one(x: float) -> np.ndarray:

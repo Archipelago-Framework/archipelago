@@ -238,10 +238,6 @@ def columns(state: GraphState, span: dict[int, int]) -> dict[str, Any]:
     edge_live = np.flatnonzero(shown[edge_pair[:, 0]] & shown[edge_pair[:, 1]]) if state.edges else np.empty(0, np.int64)
     migration_pair = state.migration_pair[: state.migrations]
     migration_live = np.flatnonzero(shown[migration_pair[:, 0]] & shown[migration_pair[:, 1]]) if state.migrations else np.empty(0, np.int64)
-    in_degree = np.bincount(edge_pair[edge_live, 1], minlength=state.nodes)[ids]
-    out_degree = np.bincount(edge_pair[edge_live, 0], minlength=state.nodes)[ids]
-    endpoint = np.zeros(state.nodes, dtype=bool)
-    endpoint[migration_pair[migration_live].ravel()] = True
 
     # Islands per label, over shown nodes only.
     pairs = np.unique(np.stack([label, island], axis=1), axis=0) if ids.size else np.empty((0, 2), np.int64)
@@ -272,15 +268,12 @@ def columns(state: GraphState, span: dict[int, int]) -> dict[str, Any]:
         "progress": progress,
         "first_eval": state.first_eval[ids],
         "last_eval": state.last_eval[ids],
-        "in_degree": in_degree,
-        "out_degree": out_degree,
         "islands_sharing": sharing,
         "island_best": island_best,
         "overall_best": overall_best,
         "faded": ~state.alive[ids],
         "best_rows": best_rows,
         "run_best_row": run_best,
-        "migration_endpoint": endpoint[ids],
         "genome_hash": [state.genome_hash[i] for i in ids.tolist()],
         "weight": np.where(state.alive[ids], state.weight[ids], 0.0) if state.weighted else None,
         "overlap": overlap,
@@ -313,19 +306,20 @@ def nodes_model(cols: dict, select: np.ndarray | slice = slice(None)) -> Nodes:
         progress=cols["progress"][select].tolist(),
         first_eval=cols["first_eval"][select].tolist(),
         last_eval=cols["last_eval"][select].tolist(),
-        in_degree=cols["in_degree"][select].tolist(),
-        out_degree=cols["out_degree"][select].tolist(),
         islands_sharing=cols["islands_sharing"][select].tolist(),
-        island_best=cols["island_best"][select].tolist(),
-        overall_best=cols["overall_best"][select].tolist(),
         faded=cols["faded"][select].tolist(),
-        migration_endpoint=cols["migration_endpoint"][select].tolist(),
         genome_hash=np.asarray(cols["genome_hash"], dtype=object)[select].tolist(),
         weight=_floats(weight[select]) if weight is not None else None,
     )
 
 
+def best_nodes(cols: dict) -> tuple[list[int], int | None]:
+    overall = cols["id"][cols["overall_best"]]
+    return cols["id"][cols["island_best"]].tolist(), int(overall[0]) if overall.size else None
+
+
 def to_graph(cols: dict) -> Graph:
+    island_best, overall_best = best_nodes(cols)
     return Graph.model_construct(
         nodes=nodes_model(cols),
         edges=Edges.model_construct(
@@ -340,5 +334,7 @@ def to_graph(cols: dict) -> Graph:
             target=cols["migration_pair"][:, 1].tolist(),
             count=cols["migration_count"].tolist(),
         ),
+        island_best=island_best,
+        overall_best=overall_best,
         overlap=cols["overlap"],
     )

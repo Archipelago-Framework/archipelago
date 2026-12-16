@@ -5,11 +5,11 @@ import struct
 
 import pytest
 
-from archipelago.batch import generation_history, island_ends, row_warnings
 from archipelago.encoding import genome as genome_mod
 from archipelago.encoding.features import DECODE_ERRORS
 from archipelago.errors import SchemaError
 from archipelago.records import EventLog, apply_event, count_migrants, parse_row, run_meta
+from archipelago.result import row_warnings
 
 
 def f64_block(values: list[float]) -> str:
@@ -162,7 +162,7 @@ def test_generation_summaries_keep_the_first_valid_summary_per_island_and_genera
         {"type": "generation_end", "island_id": 0},
     ]:
         apply_event(log, event)
-    history = generation_history(log.generation_summaries)
+    history = [summary for _, summary in sorted(log.generation_summaries.items())]
     assert [(s.island_id, s.generation, s.best_fitness, s.mean_fitness) for s in history] == [(0, 2, 7.0, None), (1, 0, 5.0, None)]
 
 
@@ -175,4 +175,6 @@ def test_island_ends_keep_the_first_valid_end_per_island() -> None:
     ]:
         apply_event(log, event)
     assert log.ended_islands == {0, 1}
-    assert [(e.island_id, e.termination_reason, e.generations_since_improvement) for e in island_ends(log.island_ends)] == [(1, "stagnation", None)]
+    assert [(e.island_id, e.termination_reason, e.generations_since_improvement) for _, e in sorted(log.island_ends.items())] == [
+        (1, "stagnation", None)
+    ]

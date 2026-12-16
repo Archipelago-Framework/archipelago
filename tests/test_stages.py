@@ -5,9 +5,9 @@ import numpy as np
 from archipelago.config import NUM_PERM, Config
 from archipelago.encoding.features import FeatureSet, Metric
 from archipelago.encoding.hashing import MinHasher
-from archipelago.stages.birch import StreamBirch
-from archipelago.stages.cf import nearest, radius_if_added
-from archipelago.stages.lsh import BatchLSH, StreamLSH
+from archipelago.search.stages.birch import StreamBirch
+from archipelago.search.stages.cf import nearest, radius_if_added
+from archipelago.search.stages.lsh import BatchLSH, StreamLSH
 
 
 def test_cluster_feature_radius_and_nearest_match_direct_computation() -> None:

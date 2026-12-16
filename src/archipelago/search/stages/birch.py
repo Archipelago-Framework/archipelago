@@ -6,13 +6,13 @@ from typing import Any
 import numpy as np
 from sklearn.cluster import Birch
 
-from ..config import (
+from ...config import (
     BIRCH_BRANCHING_FACTOR,
     CALIBRATION_SAMPLE_SIZE,
     NEIGHBOUR_PERCENTILE,
     Config,
 )
-from ..encoding.features import FeatureSet
+from ...encoding.features import FeatureSet
 from .calibrate import neighbour_distance
 from .cf import nearest, radius_if_added
 

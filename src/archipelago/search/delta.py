@@ -16,7 +16,7 @@ from ..models import (
     Positions,
     WeightChanges,
 )
-from .state import grow, nodes_model
+from .state import best_nodes, grow, nodes_model
 
 # Node fields that can change after a node is first sent, compared exactly.
 CHANGING = (
@@ -27,10 +27,7 @@ CHANGING = (
     "progress",
     "first_eval",
     "last_eval",
-    "in_degree",
-    "out_degree",
     "islands_sharing",
-    "migration_endpoint",
     "faded",
     "x",
     "y",
@@ -123,7 +120,7 @@ def diff(sent: Sent, cols: dict, nodes: int, edges: int, migrations: int, refit:
     new_migrations, migration_updates = links(
         "migration_id", "migration_pair", "migration_count", sent.migration_count, Migrations, MigrationChanges, "count"
     )
-    overall = ids[cols["overall_best"]]
+    island_best, overall_best = best_nodes(cols)
     return GraphDelta.model_construct(
         new_nodes=delta_new,
         updated_nodes=delta_updated,
@@ -135,7 +132,7 @@ def diff(sent: Sent, cols: dict, nodes: int, edges: int, migrations: int, refit:
         edge_updates=edge_updates,
         new_migrations=new_migrations,
         migration_updates=migration_updates,
-        island_best=ids[cols["island_best"]].tolist(),
-        overall_best=int(overall[0]) if overall.size else None,
+        island_best=island_best,
+        overall_best=overall_best,
         overlap=cols["overlap"],
     )

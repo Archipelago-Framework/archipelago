@@ -6,8 +6,9 @@ from dataclasses import dataclass
 from math import isfinite
 
 from ...config import AttractorConfig
-from ...models import AttractorCoverage, AttractorEpisode, AttractorIslandIssue, IslandEnd
-from ...records import Evaluation, RunMeta
+from ...errors import AnalysisError
+from ...models import AttractorCoverage, AttractorEpisode, AttractorIslandIssue
+from ...records import Evaluation, IslandEndEvent, RunMeta
 
 MAX_EPISODES = 5_000  # Bounds the size of the episode, node and edge tables.
 
@@ -23,11 +24,11 @@ def _prefix_issue(rows: list[Evaluation]) -> str | None:
     previous_seq = None
     for expected, row in enumerate(rows):
         if row.eval_index != expected:
-            return f"Expected evaluation index {expected}, found {row.eval_index}"
+            return f"Evaluation {expected} is missing; the next one logged is {row.eval_index}."
         if previous_seq is not None and row.seq <= previous_seq:
-            return f"Evaluation sequence is out of order at index {row.eval_index}"
+            return f"The evaluations are out of order at evaluation {row.eval_index}."
         if not isfinite(row.fitness):
-            return f"Non-finite fitness at evaluation index {row.eval_index}"
+            return f"Evaluation {row.eval_index} has a fitness that isn't a finite number."
         previous_seq = row.seq
     return None
 
@@ -37,19 +38,18 @@ def _stall(
     ordinal: int,
     endpoint: Evaluation,
     completed: bool,
-    end: IslandEnd | None = None,
+    end: IslandEndEvent | None = None,
 ) -> Stall:
     reason = end.termination_reason if end is not None else None
     return Stall(
         AttractorEpisode(
             id=f"attractor-episode-{incumbent.island_id}-{ordinal}",
-            island_id=incumbent.island_id,
+            island=incumbent.island_id,
             improvement_ordinal=ordinal,
             incumbent_id=incumbent.individual_id,
             incumbent_genome_hash=incumbent.genome_hash,
             incumbent_fitness=incumbent.fitness,
             node_id=None,
-            location_status="unavailable",
             start_eval=incumbent.eval_index + 1,
             end_eval=endpoint.eval_index + 1,
             gap_evaluations=endpoint.eval_index - incumbent.eval_index,
@@ -64,7 +64,7 @@ def _stall(
     )
 
 
-def _stalls(rows: list[Evaluation], maximising: bool, threshold: int, end: IslandEnd | None) -> Iterator[Stall]:
+def _stalls(rows: list[Evaluation], maximising: bool, threshold: int, end: IslandEndEvent | None) -> Iterator[Stall]:
     if not rows:
         return
     incumbent = rows[0]
@@ -105,26 +105,26 @@ def detect_episodes(
         rows.sort(key=lambda row: row.eval_index)
         end = meta.island_ends.get(island)
         if not rows and (end is None or end.evaluations_total != 0):
-            issue = "No evaluation records were observed"
+            issue = "No evaluations were logged."
         else:
             issue = _prefix_issue(rows)
         if issue is not None:
-            excluded.append(AttractorIslandIssue(island_id=island, reason=issue))
+            excluded.append(AttractorIslandIssue(island=island, reason=issue))
             continue
 
         included.append(island)
         if end is None:
-            tail_warnings.append(AttractorIslandIssue(island_id=island, reason="Island end was not recorded"))
+            tail_warnings.append(AttractorIslandIssue(island=island, reason="The island's end wasn't recorded."))
         elif end.evaluations_total > len(rows):
             missing = end.evaluations_total - len(rows)
-            tail_warnings.append(AttractorIslandIssue(island_id=island, reason=f"Missing {missing} trailing evaluations"))
+            tail_warnings.append(AttractorIslandIssue(island=island, reason=f"The last {missing} evaluations are missing."))
         elif end.evaluations_total < len(rows):
-            reason = f"Island end reports {end.evaluations_total} evaluations but {len(rows)} were observed"
-            tail_warnings.append(AttractorIslandIssue(island_id=island, reason=reason))
+            reason = f"The island reported {end.evaluations_total} evaluations, but {len(rows)} were logged."
+            tail_warnings.append(AttractorIslandIssue(island=island, reason=reason))
             end = None
         for stall in _stalls(rows, meta.maximising, settings.min_stall_evaluations, end):
             if len(stalls) >= MAX_EPISODES:
-                raise ValueError(f"More than {MAX_EPISODES:,} stall episodes qualified. Increase the minimum stall evaluations and rerun.")
+                raise AnalysisError("Too many stall episodes qualified. Raise the minimum stall length and rerun.")
             stalls.append(stall)
 
     return stalls, AttractorCoverage(

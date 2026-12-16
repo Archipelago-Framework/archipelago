@@ -1,14 +1,13 @@
 from __future__ import annotations
 
 import time
-from collections.abc import Mapping, Sequence
+from collections.abc import Callable, Mapping, Sequence
 from dataclasses import dataclass
 from typing import Any
 
 import numpy as np
 
-from . import explainability
-from .batch import clean_values, generation_history, island_bests, island_ends, migration_arrivals, migration_routes, row_warnings
+from .analyses.divergence import island_divergence
 from .config import (
     CALIBRATION_SAMPLE_SIZE,
     CHECKPOINT_FACTOR,
@@ -18,7 +17,6 @@ from .config import (
     WARMUP_ROWS,
     Config,
 )
-from .convergence import convergence
 from .encoding import genome as genome_mod
 from .encoding.features import (
     DECODE_ERRORS,
@@ -26,38 +24,31 @@ from .encoding.features import (
     FeatureStore,
     Metric,
     build_adapter,
-    encode,
+    encode_once,
     store_rows,
 )
 from .errors import ClusteringError, SchemaError, UnsupportedEncoding
-from .explainability.optima import known_optimum
-from .graph.delta import Sent, diff
-from .graph.layout import Projection, fit, layout_info, transform
-from .graph.state import (
-    GraphState,
-    add_edges,
-    add_migrations,
-    add_rows,
-    columns,
-    kill_labels,
-    set_coords,
-    to_graph,
-)
 from .models import (
-    ClusteringInfo,
     Counts,
+    Divergence,
     EdgeChanges,
     Edges,
     GraphDelta,
+    History,
+    Island,
+    Issues,
     MigrationChanges,
+    MigrationDelta,
     Migrations,
     NodeChanges,
     Nodes,
     PercentileChanges,
+    Pipeline,
     Resolved,
     Result,
     RunInfo,
-    Separation,
+    Search,
+    SearchDelta,
     Update,
     WeightChanges,
 )
@@ -71,11 +62,26 @@ from .records import (
     parse_row,
     run_meta,
 )
-from .separation import island_separation
-from .stages.birch import StreamBirch
-from .stages.calibrate import neighbour_distance, pair_distance
-from .stages.denstream import StreamDenStream
-from .stages.lsh import StreamLSH
+from .result import build_result, history_columns, island_bests, island_entries, migration_routes, pipeline, row_warnings, run_info
+from .search.delta import Sent, diff
+from .search.layout import Projection, fit, layout_info, transform
+from .search.stages.birch import StreamBirch
+from .search.stages.calibrate import neighbour_distance, pair_distance
+from .search.stages.denstream import StreamDenStream
+from .search.stages.lsh import StreamLSH
+from .search.state import (
+    GraphState,
+    add_edges,
+    add_migrations,
+    add_rows,
+    columns,
+    kill_labels,
+    set_coords,
+    to_graph,
+)
+
+# Distinct genomes whose features streaming keeps (~1-2 KiB each); the cache restarts empty when full.
+FEATURE_CACHE_SIZE = 20_000
 
 
 # Calibrated values are rounded so last-bit float differences between machines (BLAS builds)
@@ -129,12 +135,13 @@ class ClusterStream:
         self._elapsed = 0.0
         self._rows_seen = 0
         self._adapter: Adapter | None = None
+        # Features of recent text genomes, so a repeated genome is encoded once.
+        self._encoded: dict[tuple[str, str], tuple[np.ndarray, np.ndarray | None]] = {}
         self._encoding: str | None = None
         self._dimension: int | None = None
         self._t0: float | None = None
         self._last_clock = 0.0
         self._maximising = False
-        self._analyses = explainability.Analyses()
 
         # Every released row, in release order, and where it ended up.
         self._released: list[Evaluation] = []
@@ -174,20 +181,23 @@ class ClusterStream:
         self._pairs: list[tuple[str, str]] = []
         self._waiting: dict[str, list[int]] = {}
         self._resolved_pairs: list[tuple[str, str]] = []
+        # (island, generation) of the summaries already sent in an update.
+        self._summaries_sent: set[tuple[int, int]] = set()
 
     # --- public API ---
 
     def cluster(self, rows: Sequence[Mapping[str, Any]], events: Sequence[Mapping[str, Any]]) -> Update:
         if self._finished:
-            raise ClusteringError("this stream is finished; start a new ClusterStream for another run")
+            raise ClusteringError("This stream is finished. Start a new ClusterStream for another run.")
         started = time.perf_counter()
         self._ingest(rows, events)
         self._take(release(self._order, self._log, final=False))
         return self._update(started)
 
-    def finish(self) -> Result:
+    # on_analysing is called once, when clustering is done and the analyses start.
+    def finish(self, on_analysing: Callable[[], None] | None = None) -> Result:
         if self._finished:
-            raise ClusteringError("this stream is already finished")
+            raise ClusteringError("This stream is already finished.")
         started = time.perf_counter()
         self._take(release(self._order, self._log, final=True))
         meta = run_meta(self._log)
@@ -203,36 +213,23 @@ class ClusterStream:
         self._set_weights()
         cols = columns(self._state, self._span)
         graph = to_graph(cols)
-        bests, run_best_island = island_bests(self._state, cols, self._row_evaluations(), meta.generation_summaries)
+        bests, best_island = island_bests(self._state, cols, self._row_evaluations(), meta.generation_summaries)
         self._finished = True
         self._elapsed += time.perf_counter() - started
-        run_info = RunInfo(
-            run_id=meta.run_id,
-            algorithm=meta.algorithm,
-            benchmark=meta.benchmark,
-            migration_topology=meta.migration_topology,
+        if on_analysing is not None:
+            on_analysing()
+        return build_result(
+            meta=meta,
             islands=sorted(set(meta.started_islands) | set(self._span)),
             maximising=self._maximising if self._warmed else meta.maximising,
-            budget_per_island=meta.budget_per_island,
-            stagnation_generations=meta.stagnation_generations,
-            known_optimum=known_optimum(meta),
-        )
-        return Result(
-            run=run_info,
-            layout=layout_info(self._projection),
-            graph=graph,
-            separation=self._separation(),
-            clustering=self._info(diagnostics, len(graph.nodes.id)),
-            migration_routes=migration_routes(meta.route_migrants),
-            migration_arrivals=migration_arrivals(meta.arrivals),
-            generation_history=generation_history(meta.generation_summaries),
-            island_ends=island_ends(meta.island_ends),
-            island_bests=bests,
-            run_best_island=run_best_island,
-            convergence=convergence(list(meta.generation_summaries.values()), run_info.maximising, list(meta.island_ends.values())),
-            explainability=explainability.finish(self._analyses, run_info, self._released, meta, self.config, bests, self._pairs),
-            malformed_rows=len(self._malformed),
-            warnings=self._warnings(),
+            search=Search(graph=graph, layout=layout_info(self._projection), pipeline=self._pipeline(diagnostics, len(graph.nodes.id))),
+            bests=bests,
+            best_island=best_island,
+            evaluations=self._released,
+            pairs=self._pairs,
+            divergence=self._divergence,
+            config=self.config,
+            issues=self._issues(),
         )
 
     # --- ingest and release ---
@@ -244,7 +241,7 @@ class ClusterStream:
             if event.get("type") == "migration_arrive":
                 for key in ("seq", "island_id", "t_wall"):
                     if event.get(key) is None:
-                        raise SchemaError(f"migration_arrive event: missing required field {key!r}")
+                        raise SchemaError(f"A migration_arrive event is missing the field {key!r}.")
                 count_migrants(self._log, event)
                 enqueue(
                     self._order,
@@ -252,15 +249,10 @@ class ClusterStream:
                 )
             else:
                 apply_event(self._log, event)
-        # Only a row's first delivery reaches the analyses, as enqueue drops redelivered rows.
-        fresh_rows = []
         for row in rows:
             ev = parse_row(row, self._rows_seen)
             self._rows_seen += 1
-            if (ev.island_id, ev.seq) not in self._order.seen_rows:
-                fresh_rows.append(row)
             enqueue(self._order, Item(seq=ev.seq, island=ev.island_id, t_wall=ev.t_wall, row=ev))
-        explainability.add(self._analyses, fresh_rows)
 
     def _take(self, items: list[Item]) -> None:
         for item in items:
@@ -280,11 +272,11 @@ class ClusterStream:
             first = self._log.first_island
             encoding = (first or {}).get("genome_encoding") or ev.genome_encoding
             if encoding not in genome_mod.ENCODINGS:
-                raise UnsupportedEncoding(f"unsupported genome encoding: {encoding}")
+                raise UnsupportedEncoding(f"The genome encoding {encoding!r} isn't supported.")
             self._encoding = encoding
             self._adapter = build_adapter(encoding, dict((first or {}).get("benchmark_params") or {}), self.config.seed)
         if ev.genome_encoding != self._encoding:
-            raise SchemaError(f"evaluation {ev.individual_id}: genome_encoding {ev.genome_encoding!r} differs from the run's {self._encoding!r}")
+            raise SchemaError(f"Evaluation {ev.individual_id} uses the genome encoding {ev.genome_encoding!r}, but the run uses {self._encoding!r}.")
         return self._adapter
 
     def _take_row(self, ev: Evaluation) -> None:
@@ -293,7 +285,9 @@ class ClusterStream:
         self._released.append(ev)
         self._span[ev.island_id] = max(self._span.get(ev.island_id, 0), ev.eval_index + 1)
         try:
-            encoded = encode(adapter, ev)
+            if len(self._encoded) >= FEATURE_CACHE_SIZE:
+                self._encoded.clear()
+            encoded = encode_once(adapter, ev, self._encoded)
         except DECODE_ERRORS:
             self._malformed.append(ev.individual_id)
             encoded = None
@@ -314,7 +308,7 @@ class ClusterStream:
         self._clock.append(self._last_clock)
         vector, ids = encoded
         if self._dimension is not None and vector.size > self._dimension:
-            raise SchemaError(f"evaluation {ev.individual_id}: genome length {vector.size} exceeds {self._dimension}")
+            raise SchemaError(f"Evaluation {ev.individual_id} has a genome of length {vector.size}, longer than the run's {self._dimension}.")
         row = _Row(ev, vector, ids, self._last_clock, released)
         if self._warmed:
             self._segment.append(row)
@@ -567,10 +561,10 @@ class ClusterStream:
     def _row_evaluations(self) -> list[Evaluation]:
         return [self._released[i] for i in self._row_release]
 
-    def _separation(self) -> Separation:
+    def _divergence(self) -> Divergence:
         evs = self._row_evaluations()
         matrix = self._store.rows if self._store is not None else np.zeros((0, 0))
-        return island_separation(
+        return island_divergence(
             matrix,
             np.array([ev.island_id for ev in evs], dtype=np.int64),
             np.array([ev.generation for ev in evs], dtype=np.int64),
@@ -586,37 +580,33 @@ class ClusterStream:
             out["birch"] = self._birch.diagnostics()
         if self._den is not None:
             out["denstream"] = self._den.diagnostics(final)
-        return {stage: clean_values(values) for stage, values in out.items()}
+        return out
 
-    def _info(self, diagnostics: dict[str, dict[str, Any]], nodes: int) -> ClusteringInfo:
-        return ClusteringInfo(
-            stages=self.config.stages,
-            counts=Counts(
-                evaluations=len(self._released),
-                rows_clustered=self._store.count if self._store is not None else 0,
-                nodes=nodes,
-                faded_nodes=(self._state.nodes - nodes if self._state is not None else 0) if self.config.denstream else None,
-            ),
-            resolved=Resolved(**clean_values(self._resolved)),
-            diagnostics=diagnostics,
-            elapsed_seconds=self._elapsed,
+    def _pipeline(self, diagnostics: dict[str, dict[str, Any]], nodes: int) -> Pipeline:
+        counts = Counts(
+            evaluations=len(self._released),
+            rows_clustered=self._store.count if self._store is not None else 0,
+            nodes=nodes,
+            faded_nodes=(self._state.nodes - nodes if self._state is not None else 0) if self.config.denstream else None,
         )
+        return pipeline(self.config.stages, counts, self._resolved, diagnostics, self._elapsed)
 
-    def _warnings(self) -> list[str]:
-        return row_warnings(self._malformed, len(self._released))
+    def _issues(self) -> Issues:
+        return Issues(malformed_rows=len(self._malformed), warnings=row_warnings(self._malformed, len(self._released)))
 
     def _update(self, started: float) -> Update:
         if not self._warmed or self._state is None:
+            run, islands, history = self._progress(None)
             self._elapsed += time.perf_counter() - started
             return Update.model_construct(
                 status="warming_up",
                 maximising=None,
-                migration_routes=migration_routes(self._log.route_migrants),
-                layout=None,
-                clustering=self._info({}, 0),
-                malformed_rows=len(self._malformed),
-                warnings=self._warnings(),
-                graph=_empty_delta(self.config.denstream),
+                run=run,
+                islands=islands,
+                history=history,
+                search=SearchDelta.model_construct(graph=_empty_delta(self.config.denstream), layout=None, pipeline=self._pipeline({}, 0)),
+                migration=MigrationDelta(routes=migration_routes(self._log.route_migrants)),
+                issues=self._issues(),
             )
         self._set_weights()
         state = self._state
@@ -627,17 +617,40 @@ class ClusterStream:
         self._refit = False
         delta = diff(self._sent, cols, state.nodes, state.edges, state.migrations, refit)
         diagnostics = self._diagnostics(final=False)
+        run, islands, history = self._progress(cols)
         self._elapsed += time.perf_counter() - started
         return Update.model_construct(
             status="live",
             maximising=self._maximising,
-            migration_routes=migration_routes(self._log.route_migrants),
-            layout=layout_info(self._projection) if refit else None,
-            clustering=self._info(diagnostics, int(cols["id"].size)),
-            malformed_rows=len(self._malformed),
-            warnings=self._warnings(),
-            graph=delta,
+            run=run,
+            islands=islands,
+            history=history,
+            search=SearchDelta.model_construct(
+                graph=delta,
+                layout=layout_info(self._projection) if refit else None,
+                pipeline=self._pipeline(diagnostics, int(cols["id"].size)),
+            ),
+            migration=MigrationDelta(routes=migration_routes(self._log.route_migrants)),
+            issues=self._issues(),
         )
+
+    # The run's progress from the runner's own events, with island bests once the graph has them.
+    def _progress(self, cols: Mapping[str, Any] | None) -> tuple[RunInfo | None, list[Island], History]:
+        summaries = self._log.generation_summaries
+        new = {key: summaries[key] for key in summaries.keys() - self._summaries_sent}
+        self._summaries_sent.update(new)
+        history = history_columns(new)
+        if self._log.start is None:
+            return None, [], history
+        meta = run_meta(self._log)
+        bests, best_island = (
+            ({}, None) if cols is None or self._state is None else island_bests(self._state, cols, self._row_evaluations(), summaries)
+        )
+        # Islands are numbered from 0, so ones whose records haven't arrived yet are listed from the run's island count.
+        expected = self._log.start.get("num_islands")
+        known = set(meta.started_islands) | set(self._span) | set(range(expected if type(expected) is int else 0))
+        run = run_info(meta, known, self._maximising if self._warmed else meta.maximising, best_island)
+        return run, island_entries(meta, run.islands, bests), history
 
     # Private, for the verification scripts: per-row labels and placements, the calibration
     # schedule, DenStream's prunes and lambda changes, and the resolved migrant pairs.

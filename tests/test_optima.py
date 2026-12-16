@@ -1,9 +1,11 @@
 from math import cos, dist, isclose, pi, sin
 from typing import Any
 
-from archipelago.explainability.migration_outcomes import build_migration_outcomes
-from archipelago.explainability.optima import build_lon
-from archipelago.models import ExplainabilityAnalysisUnavailable, LonAnalysis
+import pytest
+
+from archipelago.analyses.migration_outcomes import build_migration_outcomes
+from archipelago.analyses.optima import build_optima
+from archipelago.models import Optima, Unavailable
 from archipelago.records import parse_run
 
 # Eight cities on a circle: the best tour walks the rim.
@@ -33,7 +35,7 @@ def _row(island: int, index: int, generation: int, name: str, fitness: float, ge
     }
 
 
-def _tsp_run(scramble_offset: float = 0.0):
+def _tsp_run(scramble_offset: float = 0.0, problem: dict[str, Any] | None = None):
     scrambled = [0, 2, 4, 6, 1, 3, 5, 7]
     rows = [
         _row(0, 0, 0, "t0", _length(scrambled) + scramble_offset, scrambled, "permutation", []),
@@ -48,7 +50,7 @@ def _tsp_run(scramble_offset: float = 0.0):
             "datasets": {
                 "maximising": False,
                 "known_optimum": _length(RIM),
-                "landscape": {"neighborhood": "symmetric-2-opt", "distances": DISTANCES},
+                "problem": problem or {"type": "tsp", "distances": DISTANCES},
             },
         },
         {"type": "island_start", "island_id": 0, "genome_encoding": "permutation"},
@@ -62,9 +64,9 @@ def _tsp_run(scramble_offset: float = 0.0):
 
 def test_lon_samples_the_tsp_reference_and_places_the_island_leaders_in_it() -> None:
     run = _tsp_run()
-    lon = build_lon(run.meta, run.evaluations, run.meta.migrations)
+    lon = build_optima(run.meta, run.evaluations, run.meta.migrations)
 
-    assert isinstance(lon, LonAnalysis)
+    assert isinstance(lon, Optima)
     assert lon.problem == "TSP" and lon.target is not None and isclose(lon.target, _length(RIM))
     assert any(optimum.kind == "global" for optimum in lon.reference.optima)
     assert any(basin.is_global for basin in lon.paths.basins)
@@ -74,10 +76,26 @@ def test_lon_samples_the_tsp_reference_and_places_the_island_leaders_in_it() -> 
 
 def test_lon_is_unavailable_when_the_logged_scores_dont_match_the_instance() -> None:
     run = _tsp_run(scramble_offset=1.0)
-    lon = build_lon(run.meta, run.evaluations, run.meta.migrations)
+    lon = build_optima(run.meta, run.evaluations, run.meta.migrations)
 
-    assert isinstance(lon, ExplainabilityAnalysisUnavailable)
+    assert isinstance(lon, Unavailable)
     assert "don't match" in lon.detail
+
+
+@pytest.mark.parametrize(
+    ("problem", "reason"),
+    [
+        ({"type": "function", "function": "rosenbrock", "lower": [-5.0], "upper": [5.0], "parameters": {}}, "no local search"),
+        ({"type": "function", "function": "rastrigin", "lower": [-5.0], "upper": [5.0], "parameters": {}, "rotation": [[1.0]]}, "rotated"),
+        ({"type": "tsp"}, "incomplete"),
+    ],
+)
+def test_lon_says_why_it_cant_rebuild_the_logged_problem(problem: dict[str, Any], reason: str) -> None:
+    run = _tsp_run(problem=problem)
+    lon = build_optima(run.meta, run.evaluations, run.meta.migrations)
+
+    assert isinstance(lon, Unavailable)
+    assert reason in lon.detail
 
 
 def test_a_descendant_counts_only_until_the_next_delivery_reaches_the_island() -> None:
@@ -112,7 +130,9 @@ def test_a_descendant_counts_only_until_the_next_delivery_reaches_the_island() -
         ),
     ]
     run = parse_run(rows, events)
-    first, second = build_migration_outcomes(run.meta, run.evaluations, run.meta.migrations).outcomes
+    outcomes = build_migration_outcomes(run.meta, run.evaluations, run.meta.migrations)
 
-    assert (first.migrant, first.baseline, first.baseline_kind, first.descendant_before_next) == (12.0, 9.0, "best_so_far", 8.0)
-    assert (second.migrant, second.baseline, second.descendant_before_next) == (7.5, 8.0, None)
+    assert outcomes.migrant == [12.0, 7.5]
+    assert outcomes.baseline == [9.0, 8.0]
+    assert outcomes.baseline_kind[0] == "best_so_far"
+    assert outcomes.descendant_before_next == [8.0, None]

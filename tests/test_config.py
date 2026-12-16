@@ -6,7 +6,7 @@ from archipelago import ClusterStream, Config, cluster_run
 
 
 def test_config_requires_an_enabled_stage() -> None:
-    with pytest.raises(ValidationError, match="enable at least one clustering stage"):
+    with pytest.raises(ValidationError, match="Enable at least one clustering stage"):
         Config()
 
 
@@ -39,8 +39,8 @@ def test_seed_boundaries_work_in_both_modes(seed: int, streaming: bool) -> None:
     else:
         result = cluster_run(run.rows, run.events, config)
 
-    assert result.clustering.counts.rows_clustered == 20
-    assert result.clustering.counts.nodes > 0
+    assert result.search.pipeline.counts.rows_clustered == 20
+    assert result.search.pipeline.counts.nodes > 0
 
 
 @pytest.mark.parametrize(
