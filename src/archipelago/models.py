@@ -78,6 +78,12 @@ class LayoutInfo(BaseModel):
     variance_kept_3d: float
 
 
+class JaccardMDS(BaseModel):
+    # Final TSP plane, in graph.nodes.id order, including gaps in the IDs.
+    x: list[float]
+    y: list[float]
+
+
 class Counts(BaseModel):
     evaluations: int
     rows_clustered: int
@@ -414,6 +420,7 @@ class Convergence(BaseModel):
 class Result(BaseModel):
     run: RunInfo
     layout: LayoutInfo
+    jaccard_mds: JaccardMDS | None = None
     graph: Graph
     clustering: ClusteringInfo
     separation: Separation

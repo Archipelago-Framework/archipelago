@@ -12,6 +12,7 @@ from .config import Config
 from .convergence import convergence
 from .encoding.features import build_features
 from .errors import SchemaError
+from .graph import tsp
 from .graph.grouping import majority_labels
 from .graph.layout import fit, layout_info
 from .graph.state import (
@@ -190,6 +191,7 @@ def _cluster_run(
     result = Result(
         run=run_info,
         layout=layout_info(projection),
+        jaccard_mds=tsp.layout(run.meta, state, graph.nodes.id, features),
         graph=graph,
         separation=island_separation(
             features.matrix[usable],

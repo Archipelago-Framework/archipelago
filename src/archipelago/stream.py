@@ -31,6 +31,7 @@ from .encoding.features import (
 )
 from .errors import ClusteringError, SchemaError, UnsupportedEncoding
 from .explainability.attractors.episodes import EvaluationDeliveries
+from .graph import tsp
 from .graph.delta import Sent, diff
 from .graph.layout import Projection, fit, layout_info, transform
 from .graph.state import (
@@ -205,6 +206,7 @@ class ClusterStream:
         cols = columns(self._state, self._span)
         graph = to_graph(cols)
         bests, run_best_island = island_bests(self._state, cols, self._row_evaluations(), meta.generation_summaries)
+        jaccard_mds = tsp.layout(meta, self._state, graph.nodes.id, self._store)
         self._finished = True
         self._elapsed += time.perf_counter() - started
         run_info = RunInfo(
@@ -220,6 +222,7 @@ class ClusterStream:
         return Result(
             run=run_info,
             layout=layout_info(self._projection),
+            jaccard_mds=jaccard_mds,
             graph=graph,
             separation=self._separation(),
             clustering=self._info(diagnostics, len(graph.nodes.id)),

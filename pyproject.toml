@@ -5,7 +5,7 @@ description = "Clustering and Analysis Engine for Archipelago: explainability pl
 readme = "README.md"
 license = "MIT"
 requires-python = ">=3.12"
-dependencies = ["numpy>=2.0", "scikit-learn>=1.5", "pydantic>=2.8"]
+dependencies = ["numpy>=2.0", "scikit-learn>=1.5", "scipy>=1.11", "threadpoolctl>=3.1", "pydantic>=2.8"]
 
 [project.urls]
 Repository = "https://github.com/FYP-Archipelago/archipelago"
