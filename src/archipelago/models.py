@@ -70,6 +70,8 @@ class RunInfo(BaseModel):
     maximising: bool
     budget_per_island: int | None = None
     stagnation_generations: int | None = None
+    # The benchmark's best possible value, from the runner or the stock-instance catalogue; None when the problem has none.
+    known_optimum: float | None = None
 
 
 class LayoutInfo(BaseModel):
@@ -384,10 +386,100 @@ class LineageAttribution(BaseModel):
     islands: dict[int, IslandLineage]
 
 
+class ReferenceOptimum(BaseModel):
+    id: str
+    fitness: float
+    x: float
+    y: float
+    # How many sampling chains stood at this optimum.
+    reached: int
+    kind: Literal["global", "sink", "optimum"]
+    # The sink reached by following the most-used exit from each optimum on the way down.
+    funnel: str
+
+
+class ReferenceLon(BaseModel):
+    method: str
+    patience: int
+    # Chains stopped by the kick cap before the patience ran out.
+    capped: int
+    optima: list[ReferenceOptimum]
+    edges: list[tuple[str, str, int]]
+    funnels: int
+
+
+class IslandBasin(BaseModel):
+    id: str
+    fitness: float
+    x: float
+    y: float
+    # The island that led from this basin for the most generations.
+    island: int
+    islands: list[int]
+    generations: int
+    is_global: bool
+
+
+# A migrant whose genes reached the receiving island's leader within the leader window while its basin changed.
+class PathMigration(BaseModel):
+    source: str
+    target: str
+    source_island: int
+    target_island: int
+    generation: int
+    improved: bool
+
+
+class IslandPaths(BaseModel):
+    basins: list[IslandBasin]
+    edges: list[tuple[str, str, int]]
+    migrations: list[PathMigration]
+
+
+class IslandDepth(BaseModel):
+    island: int
+    fitness: float
+    # How many funnel bottoms (sinks and the global optimum) this island's deepest basin is better than.
+    deeper_than: int
+
+
+# The landscape view of a run: a reference LON of its problem, and the basins its island leaders sat in.
+class LonAnalysis(BaseModel):
+    status: Literal["ready"] = "ready"
+    problem: str
+    target: float | None
+    reference: ReferenceLon
+    paths: IslandPaths
+    depths: list[IslandDepth]
+
+
+class MigrationOutcome(BaseModel):
+    generation: int
+    source: int
+    target: int
+    migrant: float
+    # The receiving population's leader just before the delivery, or the island's best so far when the runner didn't log it.
+    baseline: float | None
+    baseline_kind: Literal["leader", "best_so_far"]
+    # The best score among the migrant's descendants on the receiving island until the next delivery there.
+    descendant_before_next: float | None
+    # Whether the island's leader a few generations later descends from the migrant; None when that can't be settled.
+    reached_leader: bool | None
+    unknown_reason: Literal["no_window", "several_deliveries", "another_migration", "no_leader", "no_lineage"] | None
+    leader_after: float | None
+
+
+class MigrationOutcomes(BaseModel):
+    status: Literal["ready"] = "ready"
+    outcomes: list[MigrationOutcome]
+
+
 class Explainability(BaseModel):
     shapley: Annotated[ShapleyAttribution | ExplainabilityAnalysisUnavailable, Field(discriminator="status")]
     attractors: Annotated[AttractorAnalysis | ExplainabilityAnalysisUnavailable, Field(discriminator="status")]
     lineage: Annotated[LineageAttribution | ExplainabilityAnalysisUnavailable, Field(discriminator="status")]
+    lon: Annotated[LonAnalysis | ExplainabilityAnalysisUnavailable, Field(discriminator="status")]
+    migration_outcomes: Annotated[MigrationOutcomes | ExplainabilityAnalysisUnavailable, Field(discriminator="status")]
 
 
 # Migrants that went from one island to another, counted from the migration events.

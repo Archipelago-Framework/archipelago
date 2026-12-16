@@ -10,6 +10,8 @@ from ..models import Explainability, ExplainabilityAnalysisUnavailable, IslandBe
 from ..records import Evaluation, RunMeta
 from .attractors import analyse_attractors
 from .lineage import attribute_lineage
+from .migration_outcomes import build_migration_outcomes
+from .optima import build_lon
 from .rows import LineageRow, lineage_row
 from .shapley import attribute_improvement
 
@@ -24,12 +26,20 @@ def add(analyses: Analyses, rows: Sequence[Mapping[str, Any]]) -> None:
 
 
 def finish(
-    analyses: Analyses, run: RunInfo, evaluations: Sequence[Evaluation], meta: RunMeta, config: Config, bests: Sequence[IslandBest]
+    analyses: Analyses,
+    run: RunInfo,
+    evaluations: Sequence[Evaluation],
+    meta: RunMeta,
+    config: Config,
+    bests: Sequence[IslandBest],
+    pairs: Sequence[tuple[str, str]],
 ) -> Explainability:
     return Explainability(
         shapley=_result("Shapley analysis", lambda: attribute_improvement(analyses.rows, run)),
         attractors=_result("Attractor analysis", lambda: analyse_attractors(evaluations, meta, config)),
         lineage=_result("Lineage analysis", lambda: attribute_lineage(analyses.rows, bests, meta.island_algorithm_params, run.maximising)),
+        lon=_result("LON analysis", lambda: build_lon(meta, evaluations, pairs)),
+        migration_outcomes=_result("Migration outcomes", lambda: build_migration_outcomes(meta, evaluations, pairs)),
     )
 
 
