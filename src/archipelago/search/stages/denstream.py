@@ -330,7 +330,6 @@ class StreamDenStream:
         self.input_points = 0
         self.epsilons = [epsilon]
         self.half_lives = [half_life]
-        self.lambda_segments: list[tuple[float, float]] = [(0.0, self.lam)]
 
     def alive(self, label: int | None) -> bool:
         return label is not None and label in self.clusters
@@ -422,7 +421,6 @@ class StreamDenStream:
         self.prune_period = prune_period_for(self.potential_threshold, self.lam)
         self.next_prune = self.now + self.prune_period
         self.half_lives.append(half_life)
-        self.lambda_segments.append((self.now, self.lam))
 
     # Every live micro-cluster's weight at the latest clock time.
     def weights(self) -> dict[int, float]:

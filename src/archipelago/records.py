@@ -105,7 +105,6 @@ class RunMeta:
     migration_ids: dict[str, str] = field(default_factory=dict)
     generation_leaders: dict[tuple[int, int], tuple[str, float]] = field(default_factory=dict)
     migration_checkpoints: dict[str, MigrationCheckpoint] = field(default_factory=dict)
-    leader_migrant_ancestors: dict[tuple[int, int], frozenset[str]] = field(default_factory=dict)
     migration_interval: int | None = None
     copy_migrants: bool | None = None
 
@@ -214,7 +213,6 @@ class EventLog:
     migration_ids: dict[str, str] = field(default_factory=dict)
     generation_leaders: dict[tuple[int, int], tuple[str, float]] = field(default_factory=dict)
     migration_checkpoints: dict[str, MigrationCheckpoint] = field(default_factory=dict)
-    leader_migrant_ancestors: dict[tuple[int, int], frozenset[str]] = field(default_factory=dict)
     route_migrants: dict[tuple[int, int], int] = field(default_factory=dict)
     arrivals: list[tuple[int, int, int, int, int]] = field(default_factory=list)
     generation_summaries: dict[tuple[int, int], GenerationEndEvent] = field(default_factory=dict)
@@ -273,9 +271,6 @@ def record_generation(log: EventLog, event: Mapping[str, Any]) -> None:
     best = event.get("best_individual_id")
     if isinstance(best, str) and best and summary.best_fitness is not None:
         log.generation_leaders[(island, generation)] = best, summary.best_fitness
-        ancestors = event.get("best_migrant_ancestor_ids")
-        if isinstance(ancestors, list) and all(isinstance(token, str) and token for token in ancestors):
-            log.leader_migrant_ancestors[(island, generation)] = frozenset(ancestors)
 
 
 # Keeps the first island_end per island, with only IslandEndEvent's fields.
@@ -338,7 +333,6 @@ def run_meta(log: EventLog) -> RunMeta:
         migration_ids=dict(log.migration_ids),
         generation_leaders=dict(log.generation_leaders),
         migration_checkpoints=dict(log.migration_checkpoints),
-        leader_migrant_ancestors=dict(log.leader_migrant_ancestors),
         migration_interval=migration.get("interval") if type(migration.get("interval")) is int else None,
         copy_migrants=migration.get("copy_migrants") if type(migration.get("copy_migrants")) is bool else None,
         clock_offsets=dict(log.clock_offsets),

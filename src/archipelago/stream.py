@@ -143,11 +143,8 @@ class ClusterStream:
         self._last_clock = 0.0
         self._maximising = False
 
-        # Every released row, in release order, and where it ended up.
+        # Every released row, in release order.
         self._released: list[Evaluation] = []
-        self._usable: list[bool] = []
-        self._clock: list[float | None] = []
-        self._processed_of: list[int | None] = []
         self._span: dict[int, int] = {}
         self._malformed: list[str] = []
         self._unusable_ids: set[str] = set()
@@ -164,10 +161,7 @@ class ClusterStream:
         self._den: StreamDenStream | None = None
         # genome_hash -> [lsh, birch, denstream] labels of the genome's first row.
         self._cache: dict[str, list[int | None]] = {}
-        self._stage_labels: dict[str, list[int | None]] = {"lsh": [], "birch": [], "den": []}
-        self._labels: list[int] = []
-        self._how: list[str | None] = []
-        self._prunes: list[dict[str, Any]] = []
+        self._stage_labels: dict[str, list[int | None]] = {"lsh": [], "birch": []}
 
         self._state: GraphState | None = None
         self._projection: Projection | None = None
@@ -180,7 +174,6 @@ class ClusterStream:
         # Migrant pairs waiting for a row: individual id -> indices into _pairs.
         self._pairs: list[tuple[str, str]] = []
         self._waiting: dict[str, list[int]] = {}
-        self._resolved_pairs: list[tuple[str, str]] = []
         # (island, generation) of the summaries already sent in an update.
         self._summaries_sent: set[tuple[int, int]] = set()
 
@@ -291,10 +284,7 @@ class ClusterStream:
         except DECODE_ERRORS:
             self._malformed.append(ev.individual_id)
             encoded = None
-        self._processed_of.append(None)
         if encoded is None:
-            self._usable.append(False)
-            self._clock.append(None)
             self._unusable_ids.add(ev.individual_id)
             for index in self._waiting.pop(ev.individual_id, []):
                 self._resolve(index)
@@ -304,8 +294,6 @@ class ClusterStream:
         if self._t0 is None:
             self._t0 = corrected
         self._last_clock = max(corrected - self._t0, self._last_clock)
-        self._usable.append(True)
-        self._clock.append(self._last_clock)
         vector, ids = encoded
         if self._dimension is not None and vector.size > self._dimension:
             raise SchemaError(f"Evaluation {ev.individual_id} has a genome of length {vector.size}, longer than the run's {self._dimension}.")
@@ -478,7 +466,6 @@ class ClusterStream:
         self._stage_labels["birch"].extend(birch_labels)
 
         den_labels: list[int | None] = [None] * len(rows)
-        how: list[str | None] = [None] * len(rows)
         pruned: list[int] = []
         if self.config.denstream:
             if self._den is None:
@@ -487,19 +474,15 @@ class ClusterStream:
             upstream = birch_labels if self._birch is not None else lsh_labels
             for i, entry in enumerate(entries):
                 cached = None if first[i] else entry[2]
-                label, how[i], gone = self._den.insert(matrix[i], rows[i].clock, cached, upstream[i])
+                label, _, gone = self._den.insert(matrix[i], rows[i].clock, cached, upstream[i])
                 entry[2] = den_labels[i] = label
                 if gone is not None:
                     pruned.extend(gone)
-                    self._prunes.append({"after_usable_row": start + i, "clock": rows[i].clock, "pruned": gone})
-        self._stage_labels["den"].extend(den_labels)
         if not self._checkpoints:
             self._checkpoint_record(self._store.count)
 
         final = den_labels if self.config.denstream else birch_labels if self._birch is not None else lsh_labels
         labels = np.asarray(final, dtype=np.int64)
-        self._labels.extend(labels.tolist())
-        self._how.extend(how)
         if coords is None:
             assert self._projection is not None
             coords = transform(self._projection, matrix)
@@ -519,7 +502,6 @@ class ClusterStream:
         lineage = []
         for offset, ev in enumerate(evs):
             child = start + offset
-            self._processed_of[rows[offset].released] = child
             for parent_id in ev.parent_ids:
                 parent = state.row_of.get(parent_id)
                 # Parents on another island are migrated copies; migrations cover those.
@@ -546,7 +528,6 @@ class ClusterStream:
                 return
         assert self._state is not None
         add_migrations(self._state, [(row_of[origin], row_of[arrived])])
-        self._resolved_pairs.append((origin, arrived))
 
     # --- output ---
 
@@ -651,52 +632,3 @@ class ClusterStream:
         known = set(meta.started_islands) | set(self._span) | set(range(expected if type(expected) is int else 0))
         run = run_info(meta, known, self._maximising if self._warmed else meta.maximising, best_island)
         return run, island_entries(meta, run.islands, bests), history
-
-    # Private, for the verification scripts: per-row labels and placements, the calibration
-    # schedule, DenStream's prunes and lambda changes, and the resolved migrant pairs.
-    def _trace(self) -> dict[str, Any]:
-        state = self._state
-        node_of_row = state.row_node[: state.rows].tolist() if state is not None else []
-        rows = []
-        for i, ev in enumerate(self._released):
-            processed = self._processed_of[i]
-            done = processed is not None
-            rows.append(
-                {
-                    "individual_id": ev.individual_id,
-                    "island_id": ev.island_id,
-                    "seq": ev.seq,
-                    "eval_index": ev.eval_index,
-                    "generation": ev.generation,
-                    "fitness": ev.fitness,
-                    "genome_hash": ev.genome_hash,
-                    "parent_ids": list(ev.parent_ids),
-                    "usable": self._usable[i],
-                    "clock": self._clock[i],
-                    "lsh": self._stage_labels["lsh"][processed] if done else None,
-                    "birch": self._stage_labels["birch"][processed] if done else None,
-                    "den": self._stage_labels["den"][processed] if done else None,
-                    "label": self._labels[processed] if done else None,
-                    "node": node_of_row[processed] if done else None,
-                    "how": self._how[processed] if done else None,
-                }
-            )
-        store = self._store
-        den = self._den
-        return {
-            "rows": rows,
-            "matrix": store.rows.copy() if store is not None else np.zeros((0, 0)),
-            "sets": list(store.sets[: store.count]) if store is not None and store.sets is not None else None,
-            "coords": state.row_coords[: state.rows].copy() if state is not None else np.zeros((0, 3)),
-            "checkpoints": [dict(c) for c in self._checkpoints],
-            "prunes": [dict(p) for p in self._prunes],
-            "denstream": (
-                {"lambda_segments": list(den.lambda_segments), "alive": den.weights(), "final_clock": den.now} if den is not None else None
-            ),
-            "migration_pairs": list(self._resolved_pairs),
-            "maximising": self._maximising,
-            "budget_per_island": self._log.start.get("evaluation_budget_per_island") if self._log.start else None,
-            "budget": self._log.start.get("evaluation_budget") if self._log.start else None,
-            "metric": store.metric.value if store is not None else None,
-            "config": self.config,
-        }

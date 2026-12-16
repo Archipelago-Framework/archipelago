@@ -93,8 +93,6 @@ def leader_responses(meta: RunMeta, rows: list[Evaluation], pairs: Iterable[tupl
             reason = "another_migration"
         elif after is None:
             reason = "no_leader"
-        elif (ancestors := meta.leader_migrant_ancestors.get((island, generation + window))) is not None:
-            reached = row.individual_id in ancestors
         elif meta.copy_migrants is True and after.individual_id == row.individual_id:
             reached = True
         elif meta.copy_migrants is True and after.eval_index < row.eval_index:
