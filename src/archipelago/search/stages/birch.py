@@ -59,8 +59,13 @@ class BatchBirch:
 
         for block in np.split(ordered_rows, boundaries):
             if block.size < MIN_BLOCK_TO_FIT:
-                labels[block] = next_label
-                next_label += 1
+                # Two rows share a subcluster only if its radius, half their distance, stays within the threshold, as in BIRCH.
+                if block.size == 2 and np.linalg.norm(features.matrix[block[0]] - features.matrix[block[1]]) > 2 * threshold:
+                    labels[block] = next_label + np.arange(2)
+                    next_label += 2
+                else:
+                    labels[block] = next_label
+                    next_label += 1
                 skipped += 1
                 continue
             model = Birch(

@@ -1,11 +1,12 @@
 from __future__ import annotations
 
 import numpy as np
+from sklearn.cluster import Birch
 
 from archipelago.config import NUM_PERM, Config
 from archipelago.encoding.features import FeatureSet, Metric
 from archipelago.encoding.hashing import MinHasher
-from archipelago.search.stages.birch import StreamBirch
+from archipelago.search.stages.birch import BatchBirch, StreamBirch
 from archipelago.search.stages.cf import nearest, radius_if_added
 from archipelago.search.stages.lsh import BatchLSH, StreamLSH
 
@@ -82,6 +83,18 @@ def check_stream_lsh_jaccard_keys_are_minhash_signatures() -> None:
     hasher = MinHasher(max(NUM_PERM, 5), 2)
     for row, ids in enumerate(sets):
         assert keys[row].tolist() == hasher.signature(ids)[:5].astype(np.int64).tolist()
+
+
+def test_batch_birch_two_row_blocks_split_like_birch() -> None:
+    matrix = np.array([[0.0], [1.5], [10.0], [13.0], [50.0]])
+    groups = np.array([0, 0, 1, 1, 2])
+    labels = BatchBirch(Config(birch=True, birch_threshold=1.0)).fit_predict(features(matrix, Metric.L2), groups)
+    # 1.5 apart is a radius of 0.75 and stays together; 3 apart is a radius of 1.5 and splits.
+    assert labels[0] == labels[1] and labels[2] != labels[3]
+    assert len({labels[0], labels[2], labels[3], labels[4]}) == 4
+    for block in ([0, 1], [2, 3]):
+        reference = Birch(threshold=1.0, n_clusters=None).fit_predict(matrix[block])
+        assert (labels[block[0]] == labels[block[1]]) == (reference[0] == reference[1])
 
 
 def test_stream_birch_join_rule_by_hand() -> None:
