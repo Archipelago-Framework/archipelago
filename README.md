@@ -4,21 +4,6 @@
 
 This module is its clustering and analysis engine. Standard search trajectory networks (STNs) are built for a single population and don't scale to large runs. The module builds them for island-model runs with per-island trajectories, migration edges, and genotypic clustering using LSH, BIRCH, DenStream or any combination of them. Its analyses measure how separated the islands are in genome space using MMD with random Fourier features, trace the lineage of each island's best, find the attractors where islands stall, and build a reference local optima network (LON) of the problem with each island's path across it. Runs can be clustered after they finish, or live with the network updating as the run progresses.
 
-## TSP network layout
-
-For symmetric TSP, live updates after warm-up and final results include optional
-`search.layout.jaccard_mds` coordinates (x, y, z) in visible node ID order. The graph and its
-base projection stay intact. The variance figures describe that base projection.
-
-Each visible cluster contributes the tour nearest its visit-weighted centroid in hashed feature space.
-Classical MDS followed by up to 60 metric SMACOF steps fits Jaccard distances between undirected
-tour edge sets, including the closing edge. Live fits align to the same warm-up clusters to reduce
-rotations and reflections. All three axes share one scale.
-
-The fit requires 3–1,000 visible clusters and usable, distinct tours. A failed eigensolve or a recorded
-asymmetric distance matrix disables the layout. Older logs without a matrix use the runner's symmetric
-TSP convention.
-
 ## Package Installation
 
 Requires Python 3.12+
