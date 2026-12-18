@@ -28,6 +28,7 @@ dependencies = [
     { name = "pydantic" },
     { name = "scikit-learn" },
     { name = "scipy" },
+    { name = "threadpoolctl" },
 ]
 
 [package.optional-dependencies]
@@ -49,6 +50,7 @@ requires-dist = [
     { name = "pydantic", specifier = ">=2.8" },
     { name = "scikit-learn", specifier = ">=1.5" },
     { name = "scipy", specifier = ">=1.10" },
+    { name = "threadpoolctl", specifier = ">=3.1" },
 ]
 provides-extras = ["kernels"]
 

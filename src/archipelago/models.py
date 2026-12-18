@@ -145,10 +145,18 @@ class Graph(BaseModel):
     overlap: float
 
 
+class JaccardMDS(BaseModel):
+    # Positions in graph.nodes.id order, even when faded clusters leave gaps in the IDs.
+    x: list[float]
+    y: list[float]
+    z: list[float]
+
+
 class LayoutInfo(BaseModel):
     method: Literal["pca", "mds", "none"]
     variance_kept_2d: float
     variance_kept_3d: float
+    jaccard_mds: JaccardMDS | None = None
 
 
 class Counts(BaseModel):
@@ -633,7 +641,7 @@ class GraphDelta(BaseModel):
     overlap: float
 
 
-# layout is sent only when it was refitted.
+# Sent on base projection refits and every update with Jaccard positions.
 class SearchDelta(BaseModel):
     graph: GraphDelta
     layout: LayoutInfo | None

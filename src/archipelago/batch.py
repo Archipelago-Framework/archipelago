@@ -14,7 +14,7 @@ from .models import Counts, Issues, Result, Search
 from .records import parse_run
 from .result import build_result, island_bests, pipeline, row_warnings
 from .search.grouping import majority_labels
-from .search.layout import fit, layout_info
+from .search.layout import fit, jaccard_layout, layout_info
 from .search.stages import run_stages
 from .search.state import GraphState, add_edges, add_migrations, add_rows, columns, to_graph
 
@@ -104,7 +104,7 @@ def _cluster_run(
         maximising=run.meta.maximising,
         search=Search(
             graph=graph,
-            layout=layout_info(projection),
+            layout=layout_info(projection, jaccard_layout(run.meta, state, graph.nodes.id, features)),
             pipeline=pipeline(
                 config.stages,
                 Counts(
