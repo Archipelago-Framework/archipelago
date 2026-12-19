@@ -432,13 +432,37 @@ class AttractorEdge(BaseModel):
     establishment_gap_max: int
 
 
-class AttractorLayout(BaseModel):
-    method: Literal["original", "pca", "none"]
+class AttractorAxes(BaseModel):
     x_axis: str
     y_axis: str
     original_dimension: int | None
     normalisation: Literal["benchmark-bounds", "raw-units", "feature-adapter", "none"]
+
+
+# Problems of one or two dimensions, drawn in their own coordinates.
+class OriginalAttractorLayout(AttractorAxes):
+    method: Literal["original"]
+
+
+# variance_kept is None when every location is the same, so there was nothing to fit.
+class PcaAttractorLayout(AttractorAxes):
+    method: Literal["pca"]
     variance_kept: float | None
+
+
+# Tours and GP trees: a 2D Jaccard MDS fit, with the same figures as the search map's flat view.
+class JaccardAttractorLayout(AttractorAxes):
+    method: Literal["jaccard_mds"]
+    stress: float
+    neighbours: float | None
+
+
+# Continuous problems whose dimension isn't known, so the locations can't be placed.
+class NoAttractorLayout(AttractorAxes):
+    method: Literal["none"]
+
+
+AttractorLayout = Annotated[OriginalAttractorLayout | PcaAttractorLayout | JaccardAttractorLayout | NoAttractorLayout, Field(discriminator="method")]
 
 
 class AttractorIslandIssue(BaseModel):

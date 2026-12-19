@@ -26,7 +26,7 @@ def analyse_attractors(evaluations: Sequence[Evaluation], meta: RunMeta, config:
     unlocated = sum(ep.node_id is None for ep in episodes)
     if unlocated:
         coverage = coverage.model_copy(update={"unlocated_episodes": unlocated, "complete": False})
-    layout, coordinates = build_layout(representatives, encoding, meta.benchmark_params, config.seed)
+    layout, coordinates = build_layout(representatives, encoding, meta.benchmark_params, config.seed, meta.problem)
     attractor_nodes, edges = build_network(episodes, representatives, coordinates)
     return Attractors(
         settings=settings,

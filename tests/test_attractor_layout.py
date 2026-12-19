@@ -30,7 +30,6 @@ def test_original_axes_keep_positions_in_benchmark_units(encoding, genomes, coor
     assert positions == coords
     assert (info.method, info.x_axis, info.y_axis, info.original_dimension) == ("original", "x1", y_axis, dimension)
     assert info.normalisation == "raw-units"
-    assert info.variance_kept is None
 
 
 def test_high_dimensional_layout_fits_bounded_positions_once_with_pca_at_uniform_scale(monkeypatch: pytest.MonkeyPatch) -> None:
@@ -64,8 +63,8 @@ def test_high_dimensional_layout_fits_bounded_positions_once_with_pca_at_uniform
     ("encoding", "genomes", "method", "dimension"),
     [
         ("bitstring", [[0, 1, 1], [1, 1, 0]], "pca", 3),
-        ("permutation", [[0, 1, 2, 3], [0, 2, 1, 3]], "pca", 4),
-        ("expression_tree", ["add(x,1)", "mul(x,2)"], "pca", None),
+        ("permutation", [[0, 1, 2, 3], [0, 2, 1, 3]], "jaccard_mds", 4),
+        ("expression_tree", ["add(x,1)", "mul(x,2)"], "jaccard_mds", None),
     ],
 )
 def test_discrete_layout_uses_the_existing_representation_feature_metric(encoding, genomes, method, dimension) -> None:
