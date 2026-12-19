@@ -3,8 +3,8 @@ from __future__ import annotations
 import pytest
 
 from archipelago.errors import SchemaError
-from archipelago.ordering import Item, Order, enqueue, first_delivery, release
-from archipelago.records import EventLog, apply_event, parse_row
+from archipelago.ordering import Item, Order, enqueue, release
+from archipelago.records import EventLog, Seen, apply_event, first_event, first_row, parse_row
 
 
 def item(island: int, seq: int, t_wall: float) -> Item:
@@ -78,15 +78,25 @@ def check_nothing_released_before_run_start_and_all_island_starts() -> None:
 
 
 def test_redelivered_rows_and_events_are_dropped() -> None:
-    order = Order()
-    enqueue(order, item(0, 0, 1.0))
-    enqueue(order, item(0, 0, 1.0))
-    assert len(order.queues[0]) == 1
+    seen = Seen()
+    row = item(0, 0, 1.0).row
+    assert row is not None
+    assert first_row(seen, row)
+    assert not first_row(seen, row._replace())
+    assert not first_row(seen, row._replace(individual_id="other"))
+    assert seen.conflicts == [(0, 0)]
     event = {"type": "migration_arrive", "emitter": "e", "island_id": 0, "seq": 4}
-    assert first_delivery(order, event)
-    assert not first_delivery(order, dict(event))
-    assert first_delivery(order, {**event, "type": "generation_end"})
-    assert first_delivery(order, {**event, "seq": 5})
+    assert first_event(seen, event)
+    assert not first_event(seen, dict(event))
+    assert first_event(seen, {**event, "type": "generation_end"})
+    assert first_event(seen, {**event, "seq": 5})
+
+
+def test_events_without_a_seq_are_never_taken_for_redeliveries() -> None:
+    seen = Seen()
+    summary = {"type": "generation_end", "island_id": 0}
+    assert first_event(seen, {**summary, "generation": 0})
+    assert first_event(seen, {**summary, "generation": 1})
     check_row_older_than_a_released_seq_raises()
 
 

@@ -29,25 +29,10 @@ class Item:
 class Order:
     queues: dict[int, deque[Item]] = field(default_factory=dict)
     released_seq: dict[int, int] = field(default_factory=dict)
-    seen_rows: set[tuple[int, int]] = field(default_factory=set)
-    seen_events: set[tuple[Any, ...]] = field(default_factory=set)
 
 
-# False if this record was delivered before (at-least-once delivery is harmless).
-def first_delivery(order: Order, event: Mapping[str, Any]) -> bool:
-    key = (event.get("emitter"), event.get("island_id"), event.get("seq"), event.get("type"))
-    if key in order.seen_events:
-        return False
-    order.seen_events.add(key)
-    return True
-
-
+# Redelivered records are dropped before they get here (records.first_row, first_event).
 def enqueue(order: Order, item: Item) -> None:
-    if item.row is not None:
-        key = (item.island, item.seq)
-        if key in order.seen_rows:
-            return
-        order.seen_rows.add(key)
     if item.seq <= order.released_seq.get(item.island, -1):
         raise SchemaError(f"Island {item.island}'s record {item.seq} arrived after later records were already processed.")
     queue = order.queues.setdefault(item.island, deque())

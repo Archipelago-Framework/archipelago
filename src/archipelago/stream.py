@@ -52,17 +52,20 @@ from .models import (
     Update,
     WeightChanges,
 )
-from .ordering import Item, Order, enqueue, first_delivery, release
+from .ordering import Item, Order, enqueue, release
 from .records import (
     Evaluation,
     EventLog,
+    Seen,
     apply_event,
     count_migrants,
+    first_event,
+    first_row,
     migration_pairs,
     parse_row,
     run_meta,
 )
-from .result import build_result, history_columns, island_bests, island_entries, migration_routes, pipeline, row_warnings, run_info
+from .result import build_issues, build_result, history_columns, island_bests, island_entries, migration_routes, pipeline, run_info
 from .search.delta import Sent, diff
 from .search.layout import Projection, fit, jaccard_layout, layout_info, transform
 from .search.stages.birch import StreamBirch
@@ -131,6 +134,7 @@ class ClusterStream:
         self.config = config if isinstance(config, Config) else Config.model_validate(config or {})
         self._order = Order()
         self._log = EventLog()
+        self._seen = Seen()
         self._finished = False
         self._elapsed = 0.0
         self._rows_seen = 0
@@ -234,7 +238,7 @@ class ClusterStream:
 
     def _ingest(self, rows: Sequence[Mapping[str, Any]], events: Sequence[Mapping[str, Any]]) -> None:
         for event in events:
-            if not first_delivery(self._order, event):
+            if not first_event(self._seen, event):
                 continue
             if event.get("type") == "migration_arrive":
                 for key in ("seq", "island_id", "t_wall"):
@@ -250,7 +254,8 @@ class ClusterStream:
         for row in rows:
             ev = parse_row(row, self._rows_seen)
             self._rows_seen += 1
-            enqueue(self._order, Item(seq=ev.seq, island=ev.island_id, t_wall=ev.t_wall, row=ev))
+            if first_row(self._seen, ev):
+                enqueue(self._order, Item(seq=ev.seq, island=ev.island_id, t_wall=ev.t_wall, row=ev))
 
     def _take(self, items: list[Item]) -> None:
         for item in items:
@@ -581,7 +586,7 @@ class ClusterStream:
         return pipeline(self.config.stages, counts, self._resolved, diagnostics, self._elapsed)
 
     def _issues(self) -> Issues:
-        return Issues(malformed_rows=len(self._malformed), warnings=row_warnings(self._malformed, len(self._released)))
+        return build_issues(self._malformed, len(self._released), self._seen.conflicts)
 
     def _update(self, started: float) -> Update:
         if not self._warmed or self._state is None:

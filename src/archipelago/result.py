@@ -46,12 +46,24 @@ def clean_values(values: Mapping[str, Any]) -> dict[str, Any]:
     return {key: _clean(value) for key, value in values.items()}
 
 
+def _named(items: Sequence[str]) -> str:
+    more = ", ..." if len(items) > WARNING_ID_LIMIT else ""
+    return ", ".join(items[:WARNING_ID_LIMIT]) + more
+
+
 def row_warnings(malformed: list[str], total: int) -> list[str]:
     if not malformed:
         return []
-    named = ", ".join(malformed[:WARNING_ID_LIMIT])
-    more = ", ..." if len(malformed) > WARNING_ID_LIMIT else ""
-    return [f"{len(malformed)} of {total} evaluations have a malformed genome and are left out of the graph: {named}{more}"]
+    return [f"{len(malformed)} of {total} evaluations have a malformed genome and are left out of the graph: {_named(malformed)}"]
+
+
+# Everything the logs got wrong without stopping the run.
+def build_issues(malformed: list[str], total: int, conflicts: Sequence[tuple[int, int]]) -> Issues:
+    warnings = row_warnings(malformed, total)
+    if conflicts:
+        named = _named([f"island {island} record {seq}" for island, seq in conflicts])
+        warnings.append(f"{len(conflicts)} records arrived twice with different contents; the first copy of each was kept: {named}")
+    return Issues(malformed_rows=len(malformed), warnings=warnings)
 
 
 def migration_routes(route_migrants: Mapping[tuple[int, int], int]) -> list[MigrationRoute]:

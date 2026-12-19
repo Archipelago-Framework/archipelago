@@ -114,6 +114,7 @@ class Run:
     meta: RunMeta
     evaluations: list[Evaluation]
     islands: list[int]
+    conflicts: tuple[tuple[int, int], ...] = ()
 
     def corrected_time(self, ev: Evaluation) -> float:
         return ev.t_wall + self.meta.clock_offsets.get(ev.island_id, 0.0)
@@ -218,6 +219,38 @@ class EventLog:
     generation_summaries: dict[tuple[int, int], GenerationEndEvent] = field(default_factory=dict)
     island_ends: dict[int, IslandEndEvent] = field(default_factory=dict)
     island_algorithm_params: dict[int, dict[str, Any]] = field(default_factory=dict)
+
+
+# What has already arrived, so a redelivered record counts once in both modes.
+@dataclass
+class Seen:
+    rows: dict[tuple[int, int], Evaluation] = field(default_factory=dict)
+    events: set[tuple[Any, ...]] = field(default_factory=set)
+    # (island, seq) of repeated rows whose contents differ from the first copy.
+    conflicts: list[tuple[int, int]] = field(default_factory=list)
+
+
+# False if this event was delivered before; only an event with a seq can be recognised, so the rest are all kept.
+# That is safe because every event type except migration_arrive keeps its first copy.
+def first_event(seen: Seen, event: Mapping[str, Any]) -> bool:
+    if event.get("seq") is None:
+        return True
+    key = (event.get("emitter"), event.get("island_id"), event.get("seq"), event.get("type"))
+    if key in seen.events:
+        return False
+    seen.events.add(key)
+    return True
+
+
+def first_row(seen: Seen, ev: Evaluation) -> bool:
+    key = (ev.island_id, ev.seq)
+    first = seen.rows.get(key)
+    if first is None:
+        seen.rows[key] = ev
+        return True
+    if first != ev:
+        seen.conflicts.append(key)
+    return False
 
 
 def migration_pairs(event: Mapping[str, Any]) -> list[tuple[str, str]]:
@@ -348,16 +381,19 @@ def run_meta(log: EventLog) -> RunMeta:
     )
 
 
-def parse_events(events: Sequence[Mapping[str, Any]]) -> RunMeta:
+def parse_events(events: Sequence[Mapping[str, Any]], seen: Seen | None = None) -> RunMeta:
     log = EventLog()
+    seen = seen if seen is not None else Seen()
     for event in events:
-        apply_event(log, event)
+        if first_event(seen, event):
+            apply_event(log, event)
     return run_meta(log)
 
 
 def parse_run(rows: Sequence[Mapping[str, Any]], events: Sequence[Mapping[str, Any]]) -> Run:
-    meta = parse_events(events)
-    evaluations = parse_evaluations(rows)
+    seen = Seen()
+    meta = parse_events(events, seen)
+    evaluations = [ev for ev in parse_evaluations(rows) if first_row(seen, ev)]
 
     # With no island_start events the encoding falls back to the first row's.
     encoding = meta.genome_encoding
@@ -366,9 +402,9 @@ def parse_run(rows: Sequence[Mapping[str, Any]], events: Sequence[Mapping[str, A
         meta = RunMeta(**{**meta.__dict__, "genome_encoding": encoding})
     if encoding is not None and encoding not in genome_mod.ENCODINGS:
         raise UnsupportedEncoding(f"The genome encoding {encoding!r} isn't supported.")
-    for i, ev in enumerate(evaluations):
+    for ev in evaluations:
         if ev.genome_encoding != encoding:
-            raise SchemaError(f"Evaluation row {i} uses the genome encoding {ev.genome_encoding!r}, but the run uses {encoding!r}.")
+            raise SchemaError(f"Evaluation {ev.individual_id} uses the genome encoding {ev.genome_encoding!r}, but the run uses {encoding!r}.")
 
     islands = sorted(set(meta.started_islands) | {ev.island_id for ev in evaluations})
-    return Run(meta=meta, evaluations=evaluations, islands=islands)
+    return Run(meta=meta, evaluations=evaluations, islands=islands, conflicts=tuple(seen.conflicts))

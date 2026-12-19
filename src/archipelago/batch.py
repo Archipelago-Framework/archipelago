@@ -10,9 +10,9 @@ from .analyses.divergence import island_divergence
 from .config import Config
 from .encoding.features import build_features
 from .errors import SchemaError
-from .models import Counts, Issues, Result, Search
+from .models import Counts, Result, Search
 from .records import parse_run
-from .result import build_result, island_bests, pipeline, row_warnings
+from .result import build_issues, build_result, island_bests, pipeline
 from .search.grouping import majority_labels
 from .search.layout import fit, jaccard_layout, layout_info
 from .search.stages import run_stages
@@ -48,14 +48,14 @@ def _cluster_run(
     features, malformed = build_features(run, config.seed)
     total = len(run.evaluations)
     usable = features.usable
-    warnings = row_warnings(malformed, total)
+    issues = build_issues(malformed, total, run.conflicts)
 
     assignment = run_stages(features, config)
     labels = assignment.labels
     hashes = [features.hashes[i] for i in usable.tolist()]
     node_labels, conflicts = majority_labels(features.islands[usable], hashes, labels[usable])
     if conflicts:
-        warnings.append(f"{conflicts} location(s) received more than one cluster label; the majority label was used.")
+        issues.warnings.append(f"{conflicts} location(s) received more than one cluster label; the majority label was used.")
 
     projection, coords = fit(features.matrix[usable], features.metric, config.seed)
     used = [run.evaluations[i] for i in usable.tolist()]
@@ -130,7 +130,7 @@ def _cluster_run(
             config.seed,
         ),
         config=config,
-        issues=Issues(malformed_rows=len(malformed), warnings=warnings),
+        issues=issues,
     )
     node_label_of = dict(zip(usable.tolist(), node_labels.tolist()))
     trace = {
