@@ -45,7 +45,14 @@ def run_logs() -> tuple[list[dict[str, Any]], list[dict[str, Any]]]:
         evaluation("q", 0, 2, 6, 50, "mutation", ["a"]),
     ]
     events = [
-        {"type": "run_start", "run_id": "lineage-test", "algorithm": "de", "benchmark": "sphere", "migration": {"topology": "ring"}},
+        {
+            "type": "run_start",
+            "run_id": "lineage-test",
+            "algorithm": "de",
+            "benchmark": "sphere",
+            "datasets": {"maximising": False},
+            "migration": {"topology": "ring"},
+        },
         {"type": "island_start", "island_id": 0},
         {"type": "island_start", "island_id": 1, "algorithm_params": {"cr": 0.25}},
         {"type": "island_start", "island_id": 2},

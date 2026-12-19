@@ -13,9 +13,6 @@ from .network import build_network
 
 def analyse_attractors(evaluations: Sequence[Evaluation], meta: RunMeta, config: Config) -> Attractors | Unavailable:
     settings = config.attractors
-    if not meta.objective_direction_recorded:
-        return Unavailable(detail="The runner didn't record whether the objective is minimised or maximised.")
-
     stalls, coverage = detect_episodes(evaluations, meta, settings)
     if not coverage.included_islands:
         reasons = "".join(f" Island {issue.island}: {issue.reason}" for issue in coverage.excluded_islands)

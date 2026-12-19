@@ -169,23 +169,21 @@ def test_batch_and_stream_compute_the_same_attractors_across_clustering_settings
         assert Result.model_validate_json(result.model_dump_json()).analyses.attractors == result.analyses.attractors
 
 
-def test_stream_uses_final_direction_and_releases_remaining_rows_for_attractors(monkeypatch: pytest.MonkeyPatch) -> None:
+def test_stream_releases_remaining_rows_for_attractors(monkeypatch: pytest.MonkeyPatch) -> None:
     monkeypatch.setattr("archipelago.stream.WARMUP_ROWS", 2)
     run = make_run(per_island=7, islands=2)
-    run.start[0].pop("datasets")
+    run.start[0]["datasets"] = {"maximising": True}
     for row in run.rows:
         row["fitness"] = (1, 1, 2, 2, 3, 3, 3)[row["eval_index"]]
-    directional_events = [{**event, "maximising": True} for event in run.end if event["type"] == "generation_end"]
     config = Config(birch=True, attractors={"min_stall_evaluations": 2})
 
     stream = ClusterStream(config)
     update = stream.cluster(run.rows, run.start)
     assert update.status == "live" and update.search.pipeline.counts.evaluations < len(run.rows)
-    stream.cluster([], directional_events)
     result = _attractors(stream.finish())
-    batch = _attractors(cluster_run(run.rows, [*run.start, *directional_events], config))
+    batch = _attractors(cluster_run(run.rows, run.start, config))
 
-    # Stalls at 1, then 2, then 3 are improvements only when maximising, the direction logged after warm-up.
+    # Stalls at 1, then 2, then 3 are improvements only when maximising.
     assert [(episode.incumbent_fitness, episode.gap_evaluations) for episode in result.episodes] == [(1, 2), (2, 2), (3, 2)] * 2
     assert result == batch
 

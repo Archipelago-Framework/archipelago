@@ -132,14 +132,14 @@ def _deliveries(arrivals: Sequence[tuple[int, int, int, int, int]]) -> Deliverie
 
 # What both modes share; they differ only in how they build the search graph.
 # evaluations are every row the run logged, not only the graph's usable ones.
-def run_info(meta: RunMeta, islands: Iterable[int], maximising: bool, best_island: int | None) -> RunInfo:
+def run_info(meta: RunMeta, islands: Iterable[int], best_island: int | None) -> RunInfo:
     return RunInfo(
         run_id=meta.run_id,
         algorithm=meta.algorithm,
         benchmark=meta.benchmark,
         migration_topology=meta.migration_topology,
         islands=sorted(set(islands) | set(meta.island_ends)),
-        maximising=maximising,
+        maximising=meta.maximising,
         budget_per_island=meta.budget_per_island,
         stagnation_generations=meta.stagnation_generations,
         known_optimum=known_optimum(meta),
@@ -163,7 +163,6 @@ def island_entries(meta: RunMeta, islands: Sequence[int], bests: Mapping[int, Is
 def build_result(
     meta: RunMeta,
     islands: Sequence[int],
-    maximising: bool,
     search: Search,
     bests: dict[int, IslandBest],
     best_island: int | None,
@@ -173,7 +172,7 @@ def build_result(
     config: Config,
     issues: Issues,
 ) -> Result:
-    run = run_info(meta, islands, maximising, best_island)
+    run = run_info(meta, islands, best_island)
     return Result(
         run=run,
         islands=island_entries(meta, run.islands, bests),

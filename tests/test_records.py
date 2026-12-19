@@ -16,6 +16,8 @@ def f64_block(values: list[float]) -> str:
     return base64.b64encode(struct.pack(f"<{len(values)}d", *values)).decode("ascii")
 
 
+START = {"type": "run_start", "run_id": "r", "algorithm": "de", "benchmark": "sphere", "datasets": {"maximising": False}}
+
 BASE = {
     "island_id": 0,
     "eval_index": 0,
@@ -126,15 +128,14 @@ def test_malformed_rows_get_one_warning() -> None:
 )
 def test_migration_topology(migration: dict[str, object] | None, expected: str | None) -> None:
     log = EventLog()
-    apply_event(log, {"type": "run_start", "run_id": "r", "algorithm": "de", "benchmark": "sphere", "migration": migration})
+    apply_event(log, {**START, "migration": migration})
 
     assert run_meta(log).migration_topology == expected
 
 
 def test_run_meta_reads_the_budget_per_island_and_the_stagnation_rule_from_run_start() -> None:
     log = EventLog()
-    start = {"type": "run_start", "run_id": "r", "algorithm": "de", "benchmark": "sphere", "evaluation_budget_per_island": 500}
-    apply_event(log, {**start, "config": {"termination": {"stagnation_generations": 30}}})
+    apply_event(log, {**START, "evaluation_budget_per_island": 500, "config": {"termination": {"stagnation_generations": 30}}})
 
     assert (run_meta(log).budget_per_island, run_meta(log).stagnation_generations) == (500, 30)
 

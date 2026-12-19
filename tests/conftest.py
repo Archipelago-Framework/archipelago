@@ -291,7 +291,6 @@ def attractor_metadata(*sizes: int, maximising: bool = False) -> RunMeta:
             island: IslandEndEvent(island_id=island, termination_reason="max_evaluations", generations_completed=0, evaluations_total=size)
             for island, size in enumerate(sizes)
         },
-        objective_direction_recorded=True,
     )
 
 

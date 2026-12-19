@@ -56,6 +56,7 @@ from .ordering import Item, Order, enqueue, release
 from .records import (
     Evaluation,
     EventLog,
+    RunMeta,
     Seen,
     apply_event,
     count_migrants,
@@ -145,7 +146,6 @@ class ClusterStream:
         self._dimension: int | None = None
         self._t0: float | None = None
         self._last_clock = 0.0
-        self._maximising = False
 
         # Every released row, in release order.
         self._released: list[Evaluation] = []
@@ -219,7 +219,6 @@ class ClusterStream:
         return build_result(
             meta=meta,
             islands=sorted(set(meta.started_islands) | set(self._span)),
-            maximising=self._maximising if self._warmed else meta.maximising,
             search=Search(
                 graph=graph,
                 layout=layout_info(self._projection, jaccard_layout(meta, self._state, graph.nodes.id, self._store, self._tsp_reference)),
@@ -378,7 +377,6 @@ class ClusterStream:
         rows = self._buffer
         self._buffer = []
         meta = run_meta(self._log)
-        self._maximising = meta.maximising
         assert self._adapter is not None
         self._store = FeatureStore(metric=self._adapter.metric)
         store_rows(self._store, [r.vector for r in rows], [r.ids for r in rows])
@@ -589,8 +587,9 @@ class ClusterStream:
         return build_issues(self._malformed, len(self._released), self._seen.conflicts)
 
     def _update(self, started: float) -> Update:
+        meta = run_meta(self._log) if self._log.start is not None else None
         if not self._warmed or self._state is None:
-            run, islands, history = self._progress(None)
+            run, islands, history = self._progress(meta, None)
             self._elapsed += time.perf_counter() - started
             return Update.model_construct(
                 status="warming_up",
@@ -602,23 +601,24 @@ class ClusterStream:
                 migration=MigrationDelta(routes=migration_routes(self._log.route_migrants)),
                 issues=self._issues(),
             )
+        assert meta is not None
         self._set_weights()
         state = self._state
-        budget = self._log.start.get("evaluation_budget_per_island") if self._log.start else None
-        span = {island: int(budget) for island in self._span} if budget else dict(self._span)
+        budget = meta.budget_per_island
+        span = {island: budget for island in self._span} if budget else dict(self._span)
         cols = columns(state, span)
         refit = self._refit
         self._refit = False
         delta = diff(self._sent, cols, state.nodes, state.edges, state.migrations, refit)
         diagnostics = self._diagnostics(final=False)
-        run, islands, history = self._progress(cols)
+        run, islands, history = self._progress(meta, cols)
         positions = None
         if self._tsp_reference is not None:
-            positions = jaccard_layout(run_meta(self._log), state, cols["id"].tolist(), self._store, self._tsp_reference)
+            positions = jaccard_layout(meta, state, cols["id"].tolist(), self._store, self._tsp_reference)
         self._elapsed += time.perf_counter() - started
         return Update.model_construct(
             status="live",
-            maximising=self._maximising,
+            maximising=meta.maximising,
             run=run,
             islands=islands,
             history=history,
@@ -632,19 +632,18 @@ class ClusterStream:
         )
 
     # The run's progress from the runner's own events, with island bests once the graph has them.
-    def _progress(self, cols: Mapping[str, Any] | None) -> tuple[RunInfo | None, list[Island], History]:
+    def _progress(self, meta: RunMeta | None, cols: Mapping[str, Any] | None) -> tuple[RunInfo | None, list[Island], History]:
         summaries = self._log.generation_summaries
         new = {key: summaries[key] for key in summaries.keys() - self._summaries_sent}
         self._summaries_sent.update(new)
         history = history_columns(new)
-        if self._log.start is None:
+        if meta is None:
             return None, [], history
-        meta = run_meta(self._log)
         bests, best_island = (
             ({}, None) if cols is None or self._state is None else island_bests(self._state, cols, self._row_evaluations(), summaries)
         )
         # Islands are numbered from 0, so ones whose records haven't arrived yet are listed from the run's island count.
         expected = self._log.start.get("num_islands")
         known = set(meta.started_islands) | set(self._span) | set(range(expected if type(expected) is int else 0))
-        run = run_info(meta, known, self._maximising if self._warmed else meta.maximising, best_island)
+        run = run_info(meta, known, best_island)
         return run, island_entries(meta, run.islands, bests), history

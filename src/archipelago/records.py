@@ -97,7 +97,6 @@ class RunMeta:
     generation_summaries: dict[tuple[int, int], GenerationEndEvent] = field(default_factory=dict)
     island_ends: dict[int, IslandEndEvent] = field(default_factory=dict)
     stagnation_generations: int | None = None
-    objective_direction_recorded: bool = False
     # The first island_start's algorithm_params per island.
     island_algorithm_params: dict[int, dict[str, Any]] = field(default_factory=dict)
     problem: dict[str, Any] = field(default_factory=dict)
@@ -209,7 +208,8 @@ class EventLog:
     clock_offsets: dict[int, float] = field(default_factory=dict)
     started_islands: list[int] = field(default_factory=list)
     ended_islands: set[int] = field(default_factory=set)
-    maximising: bool | None = None
+    # Every maximising a generation_end carried; each must agree with run_start's.
+    summary_directions: set[bool] = field(default_factory=set)
     migrations: list[tuple[str, str]] = field(default_factory=list)
     migration_ids: dict[str, str] = field(default_factory=dict)
     generation_leaders: dict[tuple[int, int], tuple[str, float]] = field(default_factory=dict)
@@ -336,12 +336,17 @@ def apply_event(log: EventLog, event: Mapping[str, Any]) -> None:
         log.ended_islands.add(int(_require(event, "island_id")))
         record_island_end(log, event)
     elif kind == "generation_end":
-        if log.maximising is None:
-            log.maximising = event.get("maximising")
+        direction = event.get("maximising")
+        if isinstance(direction, bool):
+            log.summary_directions.add(direction)
         record_generation(log, event)
     elif kind == "migration_arrive":
         log.migrations.extend(migration_pairs(event))
         count_migrants(log, event)
+
+
+def _json(value: bool) -> str:
+    return "true" if value else "false"
 
 
 def run_meta(log: EventLog) -> RunMeta:
@@ -349,15 +354,23 @@ def run_meta(log: EventLog) -> RunMeta:
     if start is None:
         raise SchemaError("The logs have no run_start event.")
     datasets = start.get("datasets") or {}
+    maximising = datasets.get("maximising")
+    if maximising is None:
+        raise SchemaError(
+            "The logs don't say whether the objective is minimised or maximised: run_start needs datasets.maximising, set to true or false."
+        )
+    if not isinstance(maximising, bool):
+        raise SchemaError(f"run_start's datasets.maximising must be true or false, not {maximising!r}.")
+    if log.summary_directions - {maximising}:
+        raise SchemaError(f"A generation_end event says maximising is {_json(not maximising)}, but run_start says {_json(maximising)}.")
     migration = start.get("migration") or {}
     problem = datasets.get("problem")
-    maximising = log.maximising if log.maximising is not None else datasets.get("maximising")
     return RunMeta(
         run_id=str(_require(start, "run_id")),
         algorithm=str(_require(start, "algorithm")),
         benchmark=str(_require(start, "benchmark")),
         migration_topology=migration.get("topology") if migration.get("enabled", True) else None,
-        maximising=bool(maximising),
+        maximising=maximising,
         budget_per_island=_optional_int(start.get("evaluation_budget_per_island")),
         genome_encoding=log.first_island.get("genome_encoding") if log.first_island else None,
         benchmark_params=dict((log.first_island or {}).get("benchmark_params") or {}),
@@ -376,7 +389,6 @@ def run_meta(log: EventLog) -> RunMeta:
         generation_summaries=dict(log.generation_summaries),
         island_ends=dict(log.island_ends),
         stagnation_generations=_optional_int(((start.get("config") or {}).get("termination") or {}).get("stagnation_generations")),
-        objective_direction_recorded=isinstance(maximising, bool),
         island_algorithm_params=dict(log.island_algorithm_params),
     )
 

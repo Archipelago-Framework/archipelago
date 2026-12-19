@@ -101,7 +101,6 @@ def _cluster_run(
     result = build_result(
         meta=run.meta,
         islands=run.islands,
-        maximising=run.meta.maximising,
         search=Search(
             graph=graph,
             layout=layout_info(projection, jaccard_layout(run.meta, state, graph.nodes.id, features)),
