@@ -14,9 +14,9 @@ from .models import Counts, Result, Search
 from .records import parse_run
 from .result import build_issues, build_result, island_bests, pipeline
 from .search.grouping import majority_labels
-from .search.layout import fit, jaccard_layout, layout_info
+from .search.layout import JaccardMap, fit, jaccard_info, layout_info, refit_map, row_coords, uses_jaccard_map
 from .search.stages import run_stages
-from .search.state import GraphState, add_edges, add_migrations, add_rows, columns, to_graph
+from .search.state import GraphState, add_edges, add_migrations, add_rows, columns, set_coords, shown_nodes, to_graph
 
 
 # Batch mode: cluster a finished run's logs in one go, with whole-run calibration.
@@ -57,7 +57,8 @@ def _cluster_run(
     if conflicts:
         issues.warnings.append(f"{conflicts} location(s) received more than one cluster label; the majority label was used.")
 
-    projection, coords = fit(features.matrix[usable], config.seed)
+    jmap = JaccardMap() if uses_jaccard_map(run.meta, features.metric) else None
+    projection, coords = (None, np.zeros((usable.size, 3))) if jmap is not None else fit(features.matrix[usable], config.seed)
     used = [run.evaluations[i] for i in usable.tolist()]
     state = GraphState(maximising=run.meta.maximising, weighted=assignment.row_weights is not None)
     add_rows(
@@ -89,6 +90,12 @@ def _cluster_run(
         dead = np.flatnonzero(state.weight[: state.nodes] <= 0).tolist()
         state.alive[dead] = False
 
+    if jmap is not None:
+        assert features.sets is not None
+        refit_map(jmap, state, shown_nodes(state), features.sets, usable)
+        coords = row_coords(jmap, state)
+        set_coords(state, coords)
+
     span: dict[int, int] = {}
     for ev in run.evaluations:
         span[ev.island_id] = max(span.get(ev.island_id, 0), ev.eval_index + 1)
@@ -103,7 +110,7 @@ def _cluster_run(
         islands=run.islands,
         search=Search(
             graph=graph,
-            layout=layout_info(projection, jaccard_layout(run.meta, state, graph.nodes.id, features)),
+            layout=jaccard_info(jmap) if jmap is not None else layout_info(projection),
             pipeline=pipeline(
                 config.stages,
                 Counts(

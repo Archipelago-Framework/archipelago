@@ -145,18 +145,29 @@ class Graph(BaseModel):
     overlap: float
 
 
-class JaccardMDS(BaseModel):
-    # Positions in graph.nodes.id order, even when faded clusters leave gaps in the IDs.
-    x: list[float]
-    y: list[float]
-    z: list[float]
-
-
-class LayoutInfo(BaseModel):
-    method: Literal["pca", "none"]
+# Real-valued genomes and bitstrings: the share of the genomes' variance the first two or three axes keep.
+class PcaLayout(BaseModel):
+    method: Literal["pca"]
     variance_kept_2d: float
     variance_kept_3d: float
-    jaccard_mds: JaccardMDS | None = None
+
+
+# Tours and GP trees: a fit to the Jaccard distances between the clusters' medoids, 2D first, then a third axis.
+# Stress-1, after the best overall scale, is lower for a better fit.
+# neighbours_2d is the share of each cluster's 10 nearest on the flat map that are among its 10 nearest by Jaccard distance.
+# Ties at the cut-off share the places left, and it's None with 11 or fewer clusters.
+class JaccardLayout(BaseModel):
+    method: Literal["jaccard_mds"]
+    stress_2d: float
+    stress_3d: float
+    neighbours_2d: float | None
+
+
+class NoLayout(BaseModel):
+    method: Literal["none"]
+
+
+SearchLayout = Annotated[PcaLayout | JaccardLayout | NoLayout, Field(discriminator="method")]
 
 
 class Counts(BaseModel):
@@ -184,7 +195,7 @@ class Pipeline(BaseModel):
 
 class Search(BaseModel):
     graph: Graph
-    layout: LayoutInfo
+    layout: SearchLayout
     pipeline: Pipeline
 
 
@@ -641,10 +652,10 @@ class GraphDelta(BaseModel):
     overlap: float
 
 
-# Sent on base projection refits and every update with Jaccard positions.
+# layout is sent with each refit of the layout (warm-up and every checkpoint), with positions in graph.positions.
 class SearchDelta(BaseModel):
     graph: GraphDelta
-    layout: LayoutInfo | None
+    layout: SearchLayout | None
     pipeline: Pipeline
 
 

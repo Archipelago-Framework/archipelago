@@ -37,11 +37,14 @@ from .models import (
     History,
     Island,
     Issues,
+    JaccardLayout,
     MigrationChanges,
     MigrationDelta,
     Migrations,
     NodeChanges,
     Nodes,
+    NoLayout,
+    PcaLayout,
     PercentileChanges,
     Pipeline,
     Resolved,
@@ -69,7 +72,19 @@ from .records import (
 )
 from .result import build_issues, build_result, history_columns, island_bests, island_entries, migration_routes, pipeline, run_info
 from .search.delta import Sent, diff
-from .search.layout import Projection, fit, jaccard_layout, layout_info, transform
+from .search.layout import (
+    JaccardMap,
+    Projection,
+    fit,
+    jaccard_info,
+    layout_info,
+    place_rows,
+    record_new_nodes,
+    refit_map,
+    row_coords,
+    transform,
+    uses_jaccard_map,
+)
 from .search.stages.birch import StreamBirch
 from .search.stages.calibrate import neighbour_distance, pair_distance
 from .search.stages.denstream import StreamDenStream
@@ -82,6 +97,7 @@ from .search.state import (
     columns,
     kill_labels,
     set_coords,
+    shown_nodes,
     to_graph,
 )
 
@@ -172,7 +188,8 @@ class ClusterStream:
 
         self._state: GraphState | None = None
         self._projection: Projection | None = None
-        self._tsp_reference: np.ndarray | None = None
+        # Tours and GP trees: the Jaccard map, which replaces the projection.
+        self._jaccard: JaccardMap | None = None
         self._sent = Sent()
         self._refit = False
         self._checkpoints: list[dict[str, Any]] = []
@@ -208,8 +225,7 @@ class ClusterStream:
         if self._state is None:
             self._state = GraphState(maximising=meta.maximising, weighted=self.config.denstream)
         if self._store is not None and self._store.count:
-            self._projection, coords = fit(self._store.rows, self.config.seed)
-            set_coords(self._state, coords)
+            self._fit_layout()
         diagnostics = self._diagnostics(final=True)
         self._set_weights()
         cols = columns(self._state, self._span)
@@ -225,7 +241,7 @@ class ClusterStream:
             islands=islands,
             search=Search(
                 graph=graph,
-                layout=layout_info(self._projection, jaccard_layout(meta, self._state, graph.nodes.id, self._store, self._tsp_reference)),
+                layout=self._layout_info(),
                 pipeline=self._pipeline(diagnostics, len(graph.nodes.id)),
             ),
             bests=bests,
@@ -385,11 +401,13 @@ class ClusterStream:
         if config.birch:
             self._birch = StreamBirch(self._birch_threshold(matrix))
         self._state = GraphState(maximising=meta.maximising, weighted=config.denstream)
-        self._projection, coords = fit(matrix, config.seed)
-        self._process(rows, coords, stored=True, warm=finishing)
-        if meta.benchmark == "tsp":
-            n = self._state.nodes
-            self._tsp_reference = self._state.coord_sum[:n] / self._state.visits[:n, None]
+        if uses_jaccard_map(meta, self._store.metric):
+            self._jaccard = JaccardMap()
+            self._process(rows, np.zeros((len(rows), 3)), stored=True, warm=finishing)
+            self._fit_layout()
+        else:
+            self._projection, coords = fit(matrix, config.seed)
+            self._process(rows, coords, stored=True, warm=finishing)
         self._warmed = True
         self._refit = True
 
@@ -406,6 +424,20 @@ class ClusterStream:
             if self._store.count == self._next_checkpoint:
                 self._checkpoint()
 
+    # Refits the layout over everything so far: the Jaccard map for tours and GP trees, PCA otherwise.
+    def _fit_layout(self) -> None:
+        assert self._store is not None and self._state is not None
+        if self._jaccard is not None:
+            assert self._store.sets is not None
+            refit_map(self._jaccard, self._state, shown_nodes(self._state), self._store.sets)
+            set_coords(self._state, row_coords(self._jaccard, self._state))
+        else:
+            self._projection, coords = fit(self._store.rows, self.config.seed)
+            set_coords(self._state, coords)
+
+    def _layout_info(self) -> PcaLayout | JaccardLayout | NoLayout:
+        return jaccard_info(self._jaccard) if self._jaccard is not None else layout_info(self._projection)
+
     def _checkpoint(self) -> None:
         assert self._store is not None and self._state is not None
         count = self._store.count
@@ -417,8 +449,7 @@ class ClusterStream:
                 self._den.set_epsilon(self._denstream_epsilon(count))
             if self.config.denstream_half_life is None:
                 self._den.set_half_life(self._half_life(count, finishing=False))
-        self._projection, coords = fit(matrix, self.config.seed)
-        set_coords(self._state, coords)
+        self._fit_layout()
         self._refit = True
         self._checkpoint_record(count)
         self._next_checkpoint *= CHECKPOINT_FACTOR
@@ -488,10 +519,15 @@ class ClusterStream:
 
         final = den_labels if self.config.denstream else birch_labels if self._birch is not None else lsh_labels
         labels = np.asarray(final, dtype=np.int64)
-        if coords is None:
-            coords = transform(self._projection, matrix)
         state = self._state
         evs = [r.ev for r in rows]
+        fresh = None
+        if coords is None and self._jaccard is not None:
+            assert sets is not None
+            keys = [(ev.island_id, int(label)) for ev, label in zip(evs, labels.tolist())]
+            coords, fresh = place_rows(self._jaccard, state, keys, sets)
+        elif coords is None:
+            coords = transform(self._projection, matrix)
         add_rows(
             state,
             [ev.individual_id for ev in evs],
@@ -503,6 +539,9 @@ class ClusterStream:
             coords,
             np.array([ev.operator == "migration_arrival" for ev in evs], dtype=bool),
         )
+        if fresh:
+            assert self._jaccard is not None
+            record_new_nodes(self._jaccard, state, fresh)
         lineage = []
         for offset, ev in enumerate(evs):
             child = start + offset
@@ -605,9 +644,6 @@ class ClusterStream:
         delta = diff(self._sent, cols, state.nodes, state.edges, state.migrations, refit)
         diagnostics = self._diagnostics(final=False)
         run, islands, history = self._progress(meta, cols)
-        positions = None
-        if self._tsp_reference is not None:
-            positions = jaccard_layout(meta, state, cols["id"].tolist(), self._store, self._tsp_reference)
         self._elapsed += time.perf_counter() - started
         return Update.model_construct(
             status="live",
@@ -617,7 +653,7 @@ class ClusterStream:
             history=history,
             search=SearchDelta.model_construct(
                 graph=delta,
-                layout=layout_info(self._projection, positions) if refit or positions is not None else None,
+                layout=self._layout_info() if refit else None,
                 pipeline=self._pipeline(diagnostics, int(cols["id"].size)),
             ),
             migration=MigrationDelta(routes=migration_routes(self._log.route_migrants)),

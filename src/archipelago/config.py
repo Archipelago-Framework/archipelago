@@ -31,6 +31,17 @@ LSH_WIDTH_PERCENTILE = 20.0
 # Shorter -> the past fades faster -> more pruning, fewer surviving clusters.
 HALF_LIFE_FRACTION = 0.25
 
+# Jaccard MDS (tours, GP trees) fits every cluster up to MDS_FULL_FIT, and MDS_LANDMARKS of them above it.
+MDS_FULL_FIT = 1024
+MDS_LANDMARKS = 512
+# Share of the landmarks a refit keeps from the last fit; the rest are chosen afresh to cover new regions.
+MDS_LANDMARK_KEEP = 0.85
+# Members compared when choosing a cluster's medoid; the cost grows with the square.
+MDS_MEDOID_SAMPLE = 64
+# SMACOF steps for a first fit, for a refit from the current map, and for placing a new cluster.
+MDS_FIRST_FIT_STEPS = 200
+MDS_REFIT_STEPS = 50
+MDS_PLACE_STEPS = 30
 
 # Streaming: usable rows buffered before the first calibration and layout fit. Too few and the
 # auto distances are noise; more delays the first live graph.
