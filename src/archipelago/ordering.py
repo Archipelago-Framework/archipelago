@@ -8,7 +8,7 @@ from dataclasses import dataclass, field
 from typing import Any
 
 from .errors import SchemaError
-from .records import Evaluation, EventLog
+from .records import Evaluation, EventLog, optional_count
 
 
 # One record waiting to be released: an evaluation row or a migration_arrive event.
@@ -47,8 +47,8 @@ def enqueue(order: Order, item: Item) -> None:
 def _ready(log: EventLog) -> bool:
     if log.start is None:
         return False
-    expected = log.start.get("num_islands")
-    return expected is None or len(set(log.started_islands)) >= int(expected)
+    expected = optional_count(log.start.get("num_islands"))
+    return expected is None or len(set(log.started_islands)) >= expected
 
 
 def _blocked(order: Order, log: EventLog, island: int) -> bool:

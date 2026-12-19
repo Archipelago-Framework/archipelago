@@ -58,11 +58,20 @@ def row_warnings(malformed: list[str], total: int) -> list[str]:
 
 
 # Everything the logs got wrong without stopping the run.
-def build_issues(malformed: list[str], total: int, conflicts: Sequence[tuple[int, int]]) -> Issues:
-    warnings = row_warnings(malformed, total)
+# islands is given only for the final result, where an island run_start announced but the logs never had gets a warning.
+def build_issues(
+    meta: RunMeta | None,
+    malformed: list[str],
+    total: int,
+    conflicts: Sequence[tuple[int, int]],
+    islands: Sequence[int] | None = None,
+) -> Issues:
+    warnings = row_warnings(malformed, total) + list(meta.warnings if meta else ())
     if conflicts:
         named = _named([f"island {island} record {seq}" for island, seq in conflicts])
         warnings.append(f"{len(conflicts)} records arrived twice with different contents; the first copy of each was kept: {named}")
+    if meta is not None and islands is not None and meta.num_islands is not None and meta.num_islands > len(islands):
+        warnings.append(f"run_start says the run has {meta.num_islands} islands, but the logs only have {len(islands)}.")
     return Issues(malformed_rows=len(malformed), warnings=warnings)
 
 

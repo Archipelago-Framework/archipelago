@@ -59,6 +59,7 @@ from .records import (
     RunMeta,
     Seen,
     apply_event,
+    arrival_position,
     count_migrants,
     first_event,
     first_row,
@@ -212,13 +213,14 @@ class ClusterStream:
         cols = columns(self._state, self._span)
         graph = to_graph(cols)
         bests, best_island = island_bests(self._state, cols, self._row_evaluations(), meta.generation_summaries)
+        islands = sorted(set(meta.started_islands) | set(self._span))
         self._finished = True
         self._elapsed += time.perf_counter() - started
         if on_analysing is not None:
             on_analysing()
         return build_result(
             meta=meta,
-            islands=sorted(set(meta.started_islands) | set(self._span)),
+            islands=islands,
             search=Search(
                 graph=graph,
                 layout=layout_info(self._projection, jaccard_layout(meta, self._state, graph.nodes.id, self._store, self._tsp_reference)),
@@ -230,7 +232,7 @@ class ClusterStream:
             pairs=self._pairs,
             divergence=self._divergence,
             config=self.config,
-            issues=self._issues(),
+            issues=self._issues(meta, islands),
         )
 
     # --- ingest and release ---
@@ -239,17 +241,12 @@ class ClusterStream:
         for event in events:
             if not first_event(self._seen, event):
                 continue
-            if event.get("type") == "migration_arrive":
-                for key in ("seq", "island_id", "t_wall"):
-                    if event.get(key) is None:
-                        raise SchemaError(f"A migration_arrive event is missing the field {key!r}.")
-                count_migrants(self._log, event)
-                enqueue(
-                    self._order,
-                    Item(seq=int(event["seq"]), island=int(event["island_id"]), t_wall=float(event["t_wall"]), event=event),
-                )
-            else:
+            if event.get("type") != "migration_arrive":
                 apply_event(self._log, event)
+            elif position := arrival_position(self._log, event):
+                count_migrants(self._log, event)
+                seq, island, t_wall = position
+                enqueue(self._order, Item(seq=seq, island=island, t_wall=t_wall, event=event))
         for row in rows:
             ev = parse_row(row, self._rows_seen)
             self._rows_seen += 1
@@ -271,12 +268,12 @@ class ClusterStream:
 
     def _ensure_adapter(self, ev: Evaluation) -> Adapter:
         if self._adapter is None:
-            first = self._log.first_island
-            encoding = (first or {}).get("genome_encoding") or ev.genome_encoding
+            meta = run_meta(self._log)
+            encoding = meta.genome_encoding or ev.genome_encoding
             if encoding not in genome_mod.ENCODINGS:
                 raise UnsupportedEncoding(f"The genome encoding {encoding!r} isn't supported.")
             self._encoding = encoding
-            self._adapter = build_adapter(encoding, dict((first or {}).get("benchmark_params") or {}), self.config.seed)
+            self._adapter = build_adapter(encoding, meta.benchmark_params, self.config.seed)
         if ev.genome_encoding != self._encoding:
             raise SchemaError(f"Evaluation {ev.individual_id} uses the genome encoding {ev.genome_encoding!r}, but the run uses {self._encoding!r}.")
         return self._adapter
@@ -350,7 +347,7 @@ class ClusterStream:
         if self.config.denstream_half_life is not None:
             return float(self.config.denstream_half_life)
         span = self._row_clock[count - 1]
-        budget = self._log.start.get("evaluation_budget") if self._log.start else None
+        budget = run_meta(self._log).evaluation_budget
         if budget and not finishing:
             span *= max(1.0, float(budget) / (self._row_release[count - 1] + 1))
         return _round(max(span * HALF_LIFE_FRACTION, 1e-9))
@@ -583,8 +580,8 @@ class ClusterStream:
         )
         return pipeline(self.config.stages, counts, self._resolved, diagnostics, self._elapsed)
 
-    def _issues(self) -> Issues:
-        return build_issues(self._malformed, len(self._released), self._seen.conflicts)
+    def _issues(self, meta: RunMeta | None, islands: list[int] | None = None) -> Issues:
+        return build_issues(meta, self._malformed, len(self._released), self._seen.conflicts, islands)
 
     def _update(self, started: float) -> Update:
         meta = run_meta(self._log) if self._log.start is not None else None
@@ -599,7 +596,7 @@ class ClusterStream:
                 history=history,
                 search=SearchDelta.model_construct(graph=_empty_delta(self.config.denstream), layout=None, pipeline=self._pipeline({}, 0)),
                 migration=MigrationDelta(routes=migration_routes(self._log.route_migrants)),
-                issues=self._issues(),
+                issues=self._issues(meta),
             )
         assert meta is not None
         self._set_weights()
@@ -628,7 +625,7 @@ class ClusterStream:
                 pipeline=self._pipeline(diagnostics, int(cols["id"].size)),
             ),
             migration=MigrationDelta(routes=migration_routes(self._log.route_migrants)),
-            issues=self._issues(),
+            issues=self._issues(meta),
         )
 
     # The run's progress from the runner's own events, with island bests once the graph has them.
@@ -643,7 +640,6 @@ class ClusterStream:
             ({}, None) if cols is None or self._state is None else island_bests(self._state, cols, self._row_evaluations(), summaries)
         )
         # Islands are numbered from 0, so ones whose records haven't arrived yet are listed from the run's island count.
-        expected = self._log.start.get("num_islands")
-        known = set(meta.started_islands) | set(self._span) | set(range(expected if type(expected) is int else 0))
+        known = set(meta.started_islands) | set(self._span) | set(range(meta.num_islands or 0))
         run = run_info(meta, known, best_island)
         return run, island_entries(meta, run.islands, bests), history

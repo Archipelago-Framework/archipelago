@@ -48,7 +48,7 @@ def _cluster_run(
     features, malformed = build_features(run, config.seed)
     total = len(run.evaluations)
     usable = features.usable
-    issues = build_issues(malformed, total, run.conflicts)
+    issues = build_issues(run.meta, malformed, total, run.conflicts, run.islands)
 
     assignment = run_stages(features, config)
     labels = assignment.labels

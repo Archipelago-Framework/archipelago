@@ -153,7 +153,7 @@ def test_migrants_are_counted_per_route_and_timed_and_incomplete_events_skipped(
     assert log.arrivals == [(5, 0, 1, 2, 4)]
 
 
-def test_generation_summaries_keep_the_first_valid_summary_per_island_and_generation() -> None:
+def test_generation_summaries_keep_the_first_summary_per_island_and_generation_without_their_unreadable_fields() -> None:
     log = EventLog()
     for event in [
         {"type": "generation_end", "island_id": 1, "generation": 0, "best_fitness": 5.0, "mean_fitness": float("nan")},
@@ -164,7 +164,13 @@ def test_generation_summaries_keep_the_first_valid_summary_per_island_and_genera
     ]:
         apply_event(log, event)
     history = [summary for _, summary in sorted(log.generation_summaries.items())]
-    assert [(s.island_id, s.generation, s.best_fitness, s.mean_fitness) for s in history] == [(0, 2, 7.0, None), (1, 0, 5.0, None)]
+    assert [(s.island_id, s.generation, s.best_fitness, s.evaluations_total) for s in history] == [
+        (0, 2, 7.0, None),
+        (0, 3, None, None),
+        (1, 0, 5.0, None),
+    ]
+    assert log.ignored == {("generation_end", "evaluations_total"): 1}
+    assert log.skipped == {("generation_end", "island_id or generation"): 1}
 
 
 def test_island_ends_keep_the_first_valid_end_per_island() -> None:

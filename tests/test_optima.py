@@ -119,6 +119,8 @@ def test_a_descendant_counts_only_until_the_next_delivery_reaches_the_island() -
             {
                 "type": "migration_arrive",
                 "island_id": 1,
+                "seq": seq,
+                "t_wall": float(seq),
                 "source_island": 0,
                 "dest_island": 1,
                 "dest_generation": generation,
@@ -126,7 +128,7 @@ def test_a_descendant_counts_only_until_the_next_delivery_reaches_the_island() -
                 "origin_individual_ids": [origin],
                 "arrived_individual_ids": [arrival],
             }
-            for origin, arrival, generation in (("s0", "m1", 1), ("s1", "m2", 3))
+            for origin, arrival, generation, seq in (("s0", "m1", 1, 100), ("s1", "m2", 3, 101))
         ),
     ]
     run = parse_run(rows, events)
