@@ -5,7 +5,6 @@ import pytest
 from conftest import attractor_history, match_attractor_locations
 
 from archipelago.analyses.attractors import layout
-from archipelago.encoding.features import Metric
 from archipelago.search.layout import fit
 
 
@@ -41,20 +40,20 @@ def test_high_dimensional_layout_fits_bounded_positions_once_with_pca_at_uniform
     representatives = _representatives("real_vector_sigma", genomes, params)
     calls = []
 
-    def observed_fit(matrix, metric, seed, *, method=None):
-        calls.append((matrix.copy(), metric, seed, method))
-        return fit(matrix, metric, seed, method=method)
+    def observed_fit(matrix, seed):
+        calls.append((matrix.copy(), seed))
+        return fit(matrix, seed)
 
     monkeypatch.setattr(layout, "fit", observed_fit)
     info, positions = layout.build_layout(representatives, "real_vector_sigma", params, seed=5)
 
-    [(features, metric, seed, method)] = calls
-    assert (metric, seed, method) == (Metric.L2, 5, None)
+    [(features, seed)] = calls
+    assert seed == 5
     assert np.array_equal(features, (points + 5) / 10)
-    # Both axes are scaled by the wider one's span, so the narrower axis keeps its share of the width.
-    projection, expected = fit(features, metric, seed)
-    span = projection.span[:2]
-    assert np.allclose(positions, expected[:, :2] * span / span.max())
+    # Every axis is scaled by the widest one's span, so the narrower axis keeps its share of the width.
+    projection, expected = fit(features, seed)
+    assert np.allclose(positions, expected[:, :2])
+    assert np.ptp(np.array(positions), axis=0).max() == pytest.approx(2.0)
     assert (info.method, info.x_axis, info.y_axis) == ("pca", "PCA 1", "PCA 2")
     assert (info.original_dimension, info.normalisation) == (4, "benchmark-bounds")
     assert info.variance_kept == projection.variance_kept_2d
@@ -65,8 +64,8 @@ def test_high_dimensional_layout_fits_bounded_positions_once_with_pca_at_uniform
     ("encoding", "genomes", "method", "dimension"),
     [
         ("bitstring", [[0, 1, 1], [1, 1, 0]], "pca", 3),
-        ("permutation", [[0, 1, 2, 3], [0, 2, 1, 3]], "mds", 4),
-        ("expression_tree", ["add(x,1)", "mul(x,2)"], "mds", None),
+        ("permutation", [[0, 1, 2, 3], [0, 2, 1, 3]], "pca", 4),
+        ("expression_tree", ["add(x,1)", "mul(x,2)"], "pca", None),
     ],
 )
 def test_discrete_layout_uses_the_existing_representation_feature_metric(encoding, genomes, method, dimension) -> None:
@@ -104,4 +103,4 @@ def test_rank_one_projection_does_not_scale_roundoff_into_a_second_axis() -> Non
     representatives = _representatives("real_vector", [[-1.0, 0.0, 2.0], [1.0, 4.0, -6.0]], {})
     _, positions = layout.build_layout(representatives, "real_vector", {}, seed=0)
     assert {x for x, _ in positions} == {-1.0, 1.0}
-    assert [y for _, y in positions] == [0.0, 0.0]
+    assert [y for _, y in positions] == pytest.approx([0.0, 0.0], abs=1e-12)

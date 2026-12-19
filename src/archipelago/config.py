@@ -31,9 +31,6 @@ LSH_WIDTH_PERCENTILE = 20.0
 # Shorter -> the past fades faster -> more pruning, fewer surviving clusters.
 HALF_LIFE_FRACTION = 0.25
 
-# How many points classical MDS embeds exactly before extending to the rest.
-# Higher -> more faithful projection, but the cost grows with the square of this.
-MDS_LANDMARKS = 1500
 
 # Streaming: usable rows buffered before the first calibration and layout fit. Too few and the
 # auto distances are noise; more delays the first live graph.
@@ -53,10 +50,6 @@ WEIGHT_TOLERANCE = 0.05
 
 # Allowed range of Config.detail.
 DETAIL_RANGE = (0.5, 2.0)
-
-# Projection per feature metric: PCA is linear and suits real vectors and bitstrings,
-# MDS suits tours and expression trees.
-LAYOUT_BY_METRIC = {"l2": "pca", "hamming": "pca", "jaccard": "mds"}
 
 
 class AttractorConfig(BaseModel):

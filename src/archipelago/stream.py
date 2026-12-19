@@ -208,7 +208,7 @@ class ClusterStream:
         if self._state is None:
             self._state = GraphState(maximising=meta.maximising, weighted=self.config.denstream)
         if self._store is not None and self._store.count:
-            self._projection, coords = fit(self._store.rows, self._store.metric, self.config.seed)
+            self._projection, coords = fit(self._store.rows, self.config.seed)
             set_coords(self._state, coords)
         diagnostics = self._diagnostics(final=True)
         self._set_weights()
@@ -385,7 +385,7 @@ class ClusterStream:
         if config.birch:
             self._birch = StreamBirch(self._birch_threshold(matrix))
         self._state = GraphState(maximising=meta.maximising, weighted=config.denstream)
-        self._projection, coords = fit(matrix, self._store.metric, config.seed)
+        self._projection, coords = fit(matrix, config.seed)
         self._process(rows, coords, stored=True, warm=finishing)
         if meta.benchmark == "tsp":
             n = self._state.nodes
@@ -417,7 +417,7 @@ class ClusterStream:
                 self._den.set_epsilon(self._denstream_epsilon(count))
             if self.config.denstream_half_life is None:
                 self._den.set_half_life(self._half_life(count, finishing=False))
-        self._projection, coords = fit(matrix, self._store.metric, self.config.seed)
+        self._projection, coords = fit(matrix, self.config.seed)
         set_coords(self._state, coords)
         self._refit = True
         self._checkpoint_record(count)
@@ -489,7 +489,6 @@ class ClusterStream:
         final = den_labels if self.config.denstream else birch_labels if self._birch is not None else lsh_labels
         labels = np.asarray(final, dtype=np.int64)
         if coords is None:
-            assert self._projection is not None
             coords = transform(self._projection, matrix)
         state = self._state
         evs = [r.ev for r in rows]

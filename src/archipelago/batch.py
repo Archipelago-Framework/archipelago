@@ -57,7 +57,7 @@ def _cluster_run(
     if conflicts:
         issues.warnings.append(f"{conflicts} location(s) received more than one cluster label; the majority label was used.")
 
-    projection, coords = fit(features.matrix[usable], features.metric, config.seed)
+    projection, coords = fit(features.matrix[usable], config.seed)
     used = [run.evaluations[i] for i in usable.tolist()]
     state = GraphState(maximising=run.meta.maximising, weighted=assignment.row_weights is not None)
     add_rows(

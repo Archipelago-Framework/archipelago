@@ -5,9 +5,8 @@ from typing import Any
 
 import numpy as np
 
-from ...config import LAYOUT_BY_METRIC
 from ...encoding import genome
-from ...encoding.features import Adapter, Metric, RealVectorAdapter, build_adapter
+from ...encoding.features import Adapter, RealVectorAdapter, build_adapter
 from ...models import AttractorLayout
 from ...search.layout import fit
 from .locations import CONTINUOUS, Representative, expected_dimension
@@ -22,19 +21,18 @@ def _feature_matrix(adapter: Adapter, representatives: Sequence[Representative])
     return matrix
 
 
-def _project(matrix: np.ndarray, metric: Metric, seed: int) -> tuple[list[tuple[float, float]], float | None]:
+def _project(matrix: np.ndarray, seed: int) -> tuple[list[tuple[float, float]], float | None]:
     if not np.isfinite(matrix).all():
         raise ValueError("Attractor layout requires finite features")
     if len(matrix) < 2 or np.all(matrix == matrix[0]):
         return [(0.0, 0.0)] * len(matrix), None
 
-    projection, coordinates = fit(matrix, metric, seed)
+    projection, coordinates = fit(matrix, seed)
+    if projection is None:
+        return [(0.0, 0.0)] * len(matrix), None
     if not np.isfinite(coordinates).all():
         raise ValueError("Attractor projection returned non-finite coordinates")
-    span = projection.span[:2]
-    flat = span <= np.max(span) * np.finfo(np.float64).eps
-    xy = coordinates[:, :2] * np.where(flat, 0.0, span / np.max(span))
-    return [(float(x), float(y)) for x, y in xy], projection.variance_kept_2d
+    return [(float(x), float(y)) for x, y in coordinates[:, :2]], projection.variance_kept_2d
 
 
 # Fits once over all representatives and returns their positions in representative order.
@@ -79,12 +77,11 @@ def build_layout(
         adapter = build_adapter(encoding, params, seed)
         normalisation = "feature-adapter"
 
-    method = LAYOUT_BY_METRIC[adapter.metric.value]
-    coordinates, variance = _project(_feature_matrix(adapter, representatives), adapter.metric, seed)
+    coordinates, variance = _project(_feature_matrix(adapter, representatives), seed)
     return AttractorLayout(
-        method=method,
-        x_axis=f"{method.upper()} 1",
-        y_axis=f"{method.upper()} 2",
+        method="pca",
+        x_axis="PCA 1",
+        y_axis="PCA 2",
         original_dimension=dimension,
         normalisation=normalisation,
         variance_kept=variance,

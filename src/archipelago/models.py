@@ -153,7 +153,7 @@ class JaccardMDS(BaseModel):
 
 
 class LayoutInfo(BaseModel):
-    method: Literal["pca", "mds", "none"]
+    method: Literal["pca", "none"]
     variance_kept_2d: float
     variance_kept_3d: float
     jaccard_mds: JaccardMDS | None = None
@@ -422,7 +422,7 @@ class AttractorEdge(BaseModel):
 
 
 class AttractorLayout(BaseModel):
-    method: Literal["original", "pca", "mds", "none"]
+    method: Literal["original", "pca", "none"]
     x_axis: str
     y_axis: str
     original_dimension: int | None
