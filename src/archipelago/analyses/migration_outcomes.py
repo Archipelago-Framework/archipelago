@@ -5,6 +5,7 @@ from dataclasses import dataclass
 from itertools import groupby
 from math import isfinite
 
+from ..errors import AnalysisError
 from ..models import MigrationOutcomes, UnknownReason
 from ..records import Evaluation, RunMeta, pre_receipt_leader
 
@@ -162,6 +163,12 @@ def build_migration_outcomes(meta: RunMeta, evaluations: Iterable[Evaluation], p
                 response.after.fitness if response and response.after else None,
             )
         )
+    if not outcomes and pairs:
+        raise AnalysisError("None of the logged migrants can be found among the evaluations, so there are no migration outcomes.")
+    if not outcomes and meta.arrival_events:
+        raise AnalysisError("The logs record migrations but not which individuals moved, so there are no migration outcomes.")
+    if not outcomes and meta.skipped_arrivals:
+        raise AnalysisError("The run's migration_arrive events have no seq, island_id or t_wall, so there are no migration outcomes.")
     outcomes.sort(key=lambda outcome: outcome[:3])
     names = (
         "generation",
