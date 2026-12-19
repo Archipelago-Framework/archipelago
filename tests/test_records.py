@@ -6,7 +6,7 @@ import struct
 import pytest
 
 from archipelago.encoding import genome as genome_mod
-from archipelago.encoding.features import DECODE_ERRORS
+from archipelago.encoding.features import DECODE_ERRORS, Unusable
 from archipelago.errors import SchemaError
 from archipelago.records import EventLog, apply_event, count_migrants, parse_row, run_meta
 from archipelago.result import row_warnings
@@ -112,9 +112,12 @@ def test_bad_genome_types_raise_decode_errors(value: object, mode: str, encoding
         genome_mod.decode(value, mode, encoding)
 
 
-def test_malformed_rows_get_one_warning() -> None:
-    assert row_warnings(["a", "b"], 10) == ["2 of 10 evaluations have a malformed genome and are left out of the graph: a, b"]
-    assert row_warnings([], 10) == []
+def test_unusable_rows_get_one_warning_per_reason() -> None:
+    assert row_warnings(Unusable(malformed=["a", "b"], non_finite=["c"]), 10) == [
+        "2 of 10 evaluations have a malformed genome and are left out of the graph: a, b",
+        "1 of 10 evaluations have a fitness that isn't a finite number and are left out: c",
+    ]
+    assert row_warnings(Unusable(), 10) == []
 
 
 @pytest.mark.parametrize(

@@ -19,13 +19,13 @@ from .config import (
 )
 from .encoding import genome as genome_mod
 from .encoding.features import (
-    DECODE_ERRORS,
     Adapter,
     FeatureStore,
     Metric,
+    Unusable,
     build_adapter,
-    encode_once,
     store_rows,
+    usable_encoding,
 )
 from .errors import ClusteringError, SchemaError, UnsupportedEncoding
 from .models import (
@@ -145,13 +145,15 @@ class ClusterStream:
         self._encoded: dict[tuple[str, str], tuple[np.ndarray, np.ndarray | None]] = {}
         self._encoding: str | None = None
         self._dimension: int | None = None
+        # The length of the first usable genome's vector; a row of another length is malformed.
+        self._width: int | None = None
         self._t0: float | None = None
         self._last_clock = 0.0
 
         # Every released row, in release order.
         self._released: list[Evaluation] = []
         self._span: dict[int, int] = {}
-        self._malformed: list[str] = []
+        self._unusable = Unusable()
         self._unusable_ids: set[str] = set()
 
         self._buffer: list[_Row] = []
@@ -283,13 +285,9 @@ class ClusterStream:
         released = len(self._released)
         self._released.append(ev)
         self._span[ev.island_id] = max(self._span.get(ev.island_id, 0), ev.eval_index + 1)
-        try:
-            if len(self._encoded) >= FEATURE_CACHE_SIZE:
-                self._encoded.clear()
-            encoded = encode_once(adapter, ev, self._encoded)
-        except DECODE_ERRORS:
-            self._malformed.append(ev.individual_id)
-            encoded = None
+        if len(self._encoded) >= FEATURE_CACHE_SIZE:
+            self._encoded.clear()
+        encoded = usable_encoding(adapter, ev, self._encoded, self._width, self._unusable)
         if encoded is None:
             self._unusable_ids.add(ev.individual_id)
             for index in self._waiting.pop(ev.individual_id, []):
@@ -301,8 +299,7 @@ class ClusterStream:
             self._t0 = corrected
         self._last_clock = max(corrected - self._t0, self._last_clock)
         vector, ids = encoded
-        if self._dimension is not None and vector.size > self._dimension:
-            raise SchemaError(f"Evaluation {ev.individual_id} has a genome of length {vector.size}, longer than the run's {self._dimension}.")
+        self._width = vector.size
         row = _Row(ev, vector, ids, self._last_clock, released)
         if self._warmed:
             self._segment.append(row)
@@ -581,7 +578,7 @@ class ClusterStream:
         return pipeline(self.config.stages, counts, self._resolved, diagnostics, self._elapsed)
 
     def _issues(self, meta: RunMeta | None, islands: list[int] | None = None) -> Issues:
-        return build_issues(meta, self._malformed, len(self._released), self._seen.conflicts, islands)
+        return build_issues(meta, self._unusable, len(self._released), self._seen.conflicts, islands)
 
     def _update(self, started: float) -> Update:
         meta = run_meta(self._log) if self._log.start is not None else None

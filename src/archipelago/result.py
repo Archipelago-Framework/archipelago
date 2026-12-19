@@ -9,6 +9,7 @@ import numpy as np
 from .analyses import run_analyses
 from .analyses.optima import known_optimum
 from .config import Config
+from .encoding.features import Unusable
 from .models import (
     Counts,
     Deliveries,
@@ -51,28 +52,33 @@ def _named(items: Sequence[str]) -> str:
     return ", ".join(items[:WARNING_ID_LIMIT]) + more
 
 
-def row_warnings(malformed: list[str], total: int) -> list[str]:
-    if not malformed:
-        return []
-    return [f"{len(malformed)} of {total} evaluations have a malformed genome and are left out of the graph: {_named(malformed)}"]
+def row_warnings(unusable: Unusable, total: int) -> list[str]:
+    warnings = []
+    if unusable.malformed:
+        named = _named(unusable.malformed)
+        warnings.append(f"{len(unusable.malformed)} of {total} evaluations have a malformed genome and are left out of the graph: {named}")
+    if unusable.non_finite:
+        named = _named(unusable.non_finite)
+        warnings.append(f"{len(unusable.non_finite)} of {total} evaluations have a fitness that isn't a finite number and are left out: {named}")
+    return warnings
 
 
 # Everything the logs got wrong without stopping the run.
 # islands is given only for the final result, where an island run_start announced but the logs never had gets a warning.
 def build_issues(
     meta: RunMeta | None,
-    malformed: list[str],
+    unusable: Unusable,
     total: int,
     conflicts: Sequence[tuple[int, int]],
     islands: Sequence[int] | None = None,
 ) -> Issues:
-    warnings = row_warnings(malformed, total) + list(meta.warnings if meta else ())
+    warnings = row_warnings(unusable, total) + list(meta.warnings if meta else ())
     if conflicts:
         named = _named([f"island {island} record {seq}" for island, seq in conflicts])
         warnings.append(f"{len(conflicts)} records arrived twice with different contents; the first copy of each was kept: {named}")
     if meta is not None and islands is not None and meta.num_islands is not None and meta.num_islands > len(islands):
         warnings.append(f"run_start says the run has {meta.num_islands} islands, but the logs only have {len(islands)}.")
-    return Issues(malformed_rows=len(malformed), warnings=warnings)
+    return Issues(malformed_rows=len(unusable), warnings=warnings)
 
 
 def migration_routes(route_migrants: Mapping[tuple[int, int], int]) -> list[MigrationRoute]:
@@ -182,6 +188,8 @@ def build_result(
     issues: Issues,
 ) -> Result:
     run = run_info(meta, islands, best_island)
+    # A row whose fitness isn't a finite number is left out everywhere, not only from the graph.
+    evaluations = [ev for ev in evaluations if math.isfinite(ev.fitness)]
     return Result(
         run=run,
         islands=island_entries(meta, run.islands, bests),

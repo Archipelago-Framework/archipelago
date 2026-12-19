@@ -150,6 +150,13 @@ def _float(value: Any) -> float:
     return float(value)
 
 
+def _finite_float(value: Any) -> float:
+    number = _float(value)
+    if not isfinite(number):
+        raise ValueError(value)
+    return number
+
+
 def _str(value: Any) -> str:
     if not isinstance(value, str):
         raise TypeError(value)
@@ -169,7 +176,9 @@ def _genome_repr(value: Any) -> str | list[Any] | dict[str, Any]:
     return value
 
 
-def parse_row(row: Mapping[str, Any], index: int) -> Evaluation:
+def parse_row(row: object, index: int) -> Evaluation:
+    if not isinstance(row, Mapping):
+        raise SchemaError(f"Evaluation row {index} isn't a JSON object.")
     operator = row.get("operator")
     origin_island, origin_id = row.get("origin_island"), row.get("origin_individual_id")
     return Evaluation(
@@ -177,7 +186,7 @@ def parse_row(row: Mapping[str, Any], index: int) -> Evaluation:
         eval_index=_field(row, index, "eval_index", _int),
         generation=_field(row, index, "generation", _int),
         seq=_field(row, index, "seq", _int),
-        t_wall=_field(row, index, "t_wall", _float),
+        t_wall=_field(row, index, "t_wall", _finite_float),
         individual_id=_field(row, index, "individual_id", _str),
         parent_ids=_field(row, index, "parent_ids", _parents),
         fitness=_field(row, index, "fitness", _float),

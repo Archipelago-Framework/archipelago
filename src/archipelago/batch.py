@@ -45,10 +45,10 @@ def _cluster_run(
     if run.meta.genome_encoding is None:
         raise SchemaError("The logs have no island_start events and no evaluations, so the genome encoding is unknown.")
 
-    features, malformed = build_features(run, config.seed)
+    features, unusable = build_features(run, config.seed)
     total = len(run.evaluations)
     usable = features.usable
-    issues = build_issues(run.meta, malformed, total, run.conflicts, run.islands)
+    issues = build_issues(run.meta, unusable, total, run.conflicts, run.islands)
 
     assignment = run_stages(features, config)
     labels = assignment.labels
