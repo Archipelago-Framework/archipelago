@@ -154,7 +154,6 @@ class ClusterStream:
         # Features of recent text genomes, so a repeated genome is encoded once.
         self._encoded: dict[tuple[str, str], tuple[np.ndarray, np.ndarray | None]] = {}
         self._encoding: str | None = None
-        self._dimension: int | None = None
         # The length of the first usable genome's vector; a row of another length is malformed.
         self._width: int | None = None
         self._t0: float | None = None
@@ -186,7 +185,6 @@ class ClusterStream:
         self._jaccard: JaccardMap | None = None
         self._sent = Sent()
         self._refit = False
-        self._checkpoints: list[dict[str, Any]] = []
         self._next_checkpoint = WARMUP_ROWS * CHECKPOINT_FACTOR
         self._resolved: dict[str, float | None] = dict.fromkeys(Resolved.model_fields)
         # The values behind the latest auto DenStream epsilon, for the diagnostics.
@@ -396,23 +394,13 @@ class ClusterStream:
             span *= max(1.0, float(budget) / (self._row_release[count - 1] + 1))
         return _round(max(span * HALF_LIFE_FRACTION, 1e-9))
 
-    def _checkpoint_record(self, count: int) -> None:
+    def _record_resolved(self) -> None:
         self._resolved = {
             "birch_threshold": self._birch.threshold if self._birch else None,
             "denstream_epsilon": self._den.epsilon if self._den else None,
             "denstream_half_life": self._den.half_life if self._den else None,
             "lsh_bucket_width": self._lsh.width if self._lsh else None,
         }
-        self._checkpoints.append(
-            {
-                "rows": count,
-                "clock": self._row_clock[count - 1],
-                "lsh_width": self._resolved["lsh_bucket_width"],
-                "birch_threshold": self._resolved["birch_threshold"],
-                "denstream_epsilon": self._resolved["denstream_epsilon"],
-                "denstream_half_life": self._resolved["denstream_half_life"],
-            }
-        )
 
     def _warm_up(self) -> None:
         rows = self._buffer
@@ -421,14 +409,13 @@ class ClusterStream:
         assert self._adapter is not None
         self._store = FeatureStore(metric=self._adapter.metric)
         store_rows(self._store, [r.vector for r in rows], [r.ids for r in rows])
-        self._dimension = self._store.matrix.shape[1]
         matrix = self._store.rows
         config = self.config
         if config.lsh:
             width = None
             if self._store.metric is Metric.L2:
                 width = _round(max(pair_distance(matrix, CALIBRATION_SAMPLE_SIZE, LSH_WIDTH_PERCENTILE, config.seed), 1e-12))
-            self._lsh = StreamLSH(config, self._store.metric, self._dimension, width)
+            self._lsh = StreamLSH(config, self._store.metric, self._store.matrix.shape[1], width)
         if config.birch:
             self._birch = StreamBirch(self._birch_threshold(matrix))
         self._state = GraphState(maximising=meta.maximising, weighted=config.denstream)
@@ -439,6 +426,7 @@ class ClusterStream:
         else:
             self._projection, coords = fit(matrix, config.seed)
             self._process(rows, coords, stored=True)
+        self._record_resolved()
         self._warmed = True
         self._refit = True
 
@@ -482,7 +470,7 @@ class ClusterStream:
                 self._den.set_half_life(self._half_life(count))
         self._fit_layout()
         self._refit = True
-        self._checkpoint_record(count)
+        self._record_resolved()
         self._next_checkpoint *= CHECKPOINT_FACTOR
 
     # Label rows stage by stage. Each stage only looks at earlier rows and earlier stages, so
@@ -543,8 +531,6 @@ class ClusterStream:
                 entry[2] = den_labels[i] = label
                 if gone is not None:
                     pruned.extend(gone)
-        if not self._checkpoints:
-            self._checkpoint_record(self._store.count)
 
         final = den_labels if self.config.denstream else birch_labels if self._birch is not None else lsh_labels
         labels = np.asarray(final, dtype=np.int64)
