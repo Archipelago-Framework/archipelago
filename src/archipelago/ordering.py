@@ -3,12 +3,23 @@ from __future__ import annotations
 import heapq
 from bisect import insort
 from collections import deque
-from collections.abc import Mapping
+from collections.abc import Mapping, Sequence
 from dataclasses import dataclass, field
 from typing import Any
 
 from .errors import SchemaError
-from .records import Evaluation, EventLog, optional_count
+from .records import (
+    Evaluation,
+    EventLog,
+    Seen,
+    apply_event,
+    arrival_position,
+    count_migrants,
+    first_event,
+    first_row,
+    optional_count,
+    parse_row,
+)
 
 
 # One record waiting to be released: an evaluation row or a migration_arrive event.
@@ -77,3 +88,23 @@ def release(order: Order, log: EventLog, final: bool) -> list[Item]:
         if queue:
             heapq.heappush(heads, (queue[0].t_wall + offsets.get(island, 0.0), island, queue[0].seq))
     return out
+
+
+# Fold one batch of logs in: events into the log, rows and migration_arrive events into the per-island queues.
+# rows_seen numbers the rows for error messages; the new count is returned.
+def ingest(order: Order, log: EventLog, seen: Seen, rows: Sequence[Mapping[str, Any]], events: Sequence[Mapping[str, Any]], rows_seen: int) -> int:
+    for event in events:
+        if not first_event(seen, event):
+            continue
+        if event.get("type") != "migration_arrive":
+            apply_event(log, event)
+        elif position := arrival_position(log, event):
+            count_migrants(log, event)
+            seq, island, t_wall = position
+            enqueue(order, Item(seq=seq, island=island, t_wall=t_wall, event=event))
+    for row in rows:
+        ev = parse_row(row, rows_seen)
+        rows_seen += 1
+        if first_row(seen, ev):
+            enqueue(order, Item(seq=ev.seq, island=ev.island_id, t_wall=ev.t_wall, row=ev))
+    return rows_seen

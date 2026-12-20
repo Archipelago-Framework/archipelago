@@ -55,19 +55,13 @@ from .models import (
     Update,
     WeightChanges,
 )
-from .ordering import Item, Order, enqueue, release
+from .ordering import Item, Order, ingest, release
 from .records import (
     Evaluation,
     EventLog,
     RunMeta,
     Seen,
-    apply_event,
-    arrival_position,
-    count_migrants,
-    first_event,
-    first_row,
     migration_pairs,
-    parse_row,
     run_meta,
 )
 from .result import build_issues, build_result, history_columns, island_bests, island_entries, migration_routes, pipeline, run_info
@@ -210,7 +204,7 @@ class ClusterStream:
         if self._finished:
             raise ClusteringError("This stream is finished. Start a new ClusterStream for another run.")
         started = time.perf_counter()
-        self._ingest(rows, events)
+        self._rows_seen = ingest(self._order, self._log, self._seen, rows, events, self._rows_seen)
         self._take(release(self._order, self._log, final=False))
         return self._update(started)
 
@@ -256,22 +250,6 @@ class ClusterStream:
         )
 
     # --- ingest and release ---
-
-    def _ingest(self, rows: Sequence[Mapping[str, Any]], events: Sequence[Mapping[str, Any]]) -> None:
-        for event in events:
-            if not first_event(self._seen, event):
-                continue
-            if event.get("type") != "migration_arrive":
-                apply_event(self._log, event)
-            elif position := arrival_position(self._log, event):
-                count_migrants(self._log, event)
-                seq, island, t_wall = position
-                enqueue(self._order, Item(seq=seq, island=island, t_wall=t_wall, event=event))
-        for row in rows:
-            ev = parse_row(row, self._rows_seen)
-            self._rows_seen += 1
-            if first_row(self._seen, ev):
-                enqueue(self._order, Item(seq=ev.seq, island=ev.island_id, t_wall=ev.t_wall, row=ev))
 
     def _take(self, items: list[Item]) -> None:
         for item in items:
