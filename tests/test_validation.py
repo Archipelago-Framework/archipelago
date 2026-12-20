@@ -81,6 +81,10 @@ def strip_seq_from_summaries(run: SyntheticRun) -> None:
     run.events[:] = [event for event in run.events if event["type"] != "generation_end"] + summaries
 
 
+def without_island_starts(run: SyntheticRun, islands: set[int]) -> None:
+    run.events[:] = [event for event in run.events if not (event["type"] == "island_start" and event["island_id"] in islands)]
+
+
 def unplaceable_arrival(run: SyntheticRun) -> None:
     first(run, "migration_arrive").pop("seq")
 
@@ -103,6 +107,9 @@ DEGRADED: list[tuple[str, Callable[[SyntheticRun], None], str | None]] = [
     ("bound as text", lambda run: first(run, "island_start")["benchmark_params"].update(lower="a"), "benchmark_params.lower"),
     ("num_islands as text", lambda run: first(run, "run_start").update(num_islands="2"), "num_islands isn't a whole number"),
     ("num_islands overstated", lambda run: first(run, "run_start").update(num_islands=4), "says the run has 4 islands"),
+    ("num_islands missing", lambda run: first(run, "run_start").pop("num_islands"), "run_start has no num_islands"),
+    ("no island_start", lambda run: without_island_starts(run, {0, 1}), "no island_start events"),
+    ("an island without island_start", lambda run: without_island_starts(run, {1}), "Island 1 has evaluations but no island_start"),
     ("unreadable summary field", lambda run: first(run, "generation_end").update(diversity_metric=5), "diversity_metric"),
     ("island_end without a reason", lambda run: first(run, "island_end").pop("termination_reason"), "termination_reason"),
     ("migration_arrive without a seq", unplaceable_arrival, "seq, island_id or t_wall"),

@@ -78,6 +78,20 @@ def build_issues(
         warnings.append(f"{len(conflicts)} records arrived twice with different contents; the first copy of each was kept: {named}")
     if meta is not None and islands is not None and meta.num_islands is not None and meta.num_islands > len(islands):
         warnings.append(f"run_start says the run has {meta.num_islands} islands, but the logs only have {len(islands)}.")
+    # Only the final result says what never arrived; while a run is live, an island_start may just not be here yet.
+    if meta is not None and islands is not None:
+        unstarted = sorted(set(islands) - set(meta.started_islands))
+        if not meta.started_islands:
+            warnings.append(
+                "The logs have no island_start events, so the genome encoding came from the rows and no benchmark_params (such as bounds) were used."
+            )
+        elif unstarted:
+            named = ", ".join(str(island) for island in unstarted)
+            warnings.append(
+                f"Island {named} has evaluations but no island_start event, so its clock offset was taken as 0."
+                if len(unstarted) == 1
+                else f"Islands {named} have evaluations but no island_start events, so their clock offsets were taken as 0."
+            )
     return Issues(malformed_rows=len(unusable), warnings=warnings)
 
 

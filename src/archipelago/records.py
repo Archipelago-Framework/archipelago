@@ -458,6 +458,10 @@ def run_meta(log: EventLog) -> RunMeta:
         if value is not None and not (_number(value) or (isinstance(value, list) and value and all(_number(v) for v in value))):
             del benchmark_params[bound]
             warnings.append(f"island_start's benchmark_params.{bound} isn't a number or a list of numbers, so it was ignored.")
+    if start.get("num_islands") is None:
+        warnings.append(
+            "run_start has no num_islands, so a streamed run's live graph couldn't wait for every island to start; the final result isn't affected."
+        )
     problem = datasets.get("problem")
     return RunMeta(
         run_id=str(_require(start, "run_id")),
