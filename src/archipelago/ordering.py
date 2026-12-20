@@ -57,8 +57,9 @@ def enqueue(order: Order, item: Item) -> None:
     queue.append(item)
 
 
+# Rows are encoded with the first island_start's settings (bounds, tour length), so nothing is released before it.
 def _ready(log: EventLog) -> bool:
-    if log.start is None:
+    if log.start is None or log.first_island is None:
         return False
     expected = optional_count(log.start.get("num_islands"))
     return expected is None or len(set(log.started_islands)) >= expected

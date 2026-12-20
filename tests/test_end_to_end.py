@@ -4,6 +4,7 @@ import json
 from collections.abc import Iterator
 from typing import Any
 
+import numpy as np
 import pytest
 from conftest import SyntheticRun, apply_delta, assert_view_matches, make_run, new_view, scrubbed
 
@@ -349,6 +350,37 @@ def test_a_late_island_without_num_islands_still_gives_the_batch_result() -> Non
         streamed = stream.finish()
     batch = cluster_run(rows[0] + rows[1], [run_start, island_0, island_1, *arrivals[0], *arrivals[1], *late.end], STREAM_CONFIG)
     assert scrubbed(streamed) == scrubbed(batch)
+
+
+# Without num_islands, rows that arrive before any island_start must wait for its bounds (or tour length) to be encoded.
+# Clock offsets of 0 keep the canonical order the same, so the final pass would otherwise reuse their features.
+@pytest.mark.parametrize("tour", [False, True], ids=["real vector", "tour"])
+def test_rows_that_arrive_before_the_first_island_start_wait_for_it(tour: bool) -> None:
+    early = make_run(per_island=15, islands=2)
+    run_start, *island_starts = early.start
+    run_start.pop("num_islands")
+    for event in [*island_starts, *early.events]:
+        if event["type"] == "island_start":
+            event["clock_offset_ns"] = 0
+            if tour:
+                event.update(genome_encoding="permutation", benchmark_params={"num_cities": 8})
+        elif event["type"] == "migration_arrive":
+            event["t_wall"] -= 1000.0 * event["island_id"]
+    rng = np.random.default_rng(3)
+    for row in early.rows:
+        row["t_wall"] -= 1000.0 * row["island_id"]
+        if tour:
+            genome = rng.permutation(8).tolist()
+            row.update(genome_encoding="permutation", genome_repr=genome, genome_hash=str(genome))
+    arrivals = [event for event in early.events if event["type"] == "migration_arrive"]
+    config = Config(birch=True, birch_threshold=0.12)
+    with pytest.MonkeyPatch.context() as patch:
+        patch.setattr("archipelago.stream.WARMUP_ROWS", 10)
+        stream = ClusterStream(config)
+        stream.cluster(early.rows, [run_start])
+        stream.cluster([], [*island_starts, *arrivals, *early.end])
+        streamed = stream.finish()
+    assert scrubbed(streamed) == scrubbed(cluster_run(early.rows, [run_start, *island_starts, *arrivals, *early.end], config))
 
 
 def test_cluster_run_does_not_depend_on_the_order_the_logs_arrive_in(run: SyntheticRun) -> None:
