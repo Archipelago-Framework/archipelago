@@ -8,10 +8,11 @@ import numpy as np
 
 from .analyses.divergence import island_divergence
 from .config import Config
-from .encoding.features import build_features
+from .encoding.features import FeatureSet, Unusable, build_features
 from .errors import SchemaError
 from .models import Counts, Result, Search
 from .ordering import canonical_run
+from .records import Run
 from .result import build_issues, build_result, island_bests, pipeline
 from .search.grouping import majority_labels
 from .search.layout import JaccardMap, fit, jaccard_info, layout_info, refit_map, row_coords, uses_jaccard_map
@@ -27,7 +28,7 @@ def cluster_run(
     config: Config | Mapping[str, Any] | None = None,
     on_analysing: Callable[[], None] | None = None,
 ) -> Result:
-    result, _ = _cluster_run(evaluations, events, config, on_analysing)
+    result, _ = _cluster_run(evaluations, events, config, on_analysing, trace=False)
     return result
 
 
@@ -38,14 +39,28 @@ def _cluster_run(
     events: Sequence[Mapping[str, Any]],
     config: Config | Mapping[str, Any] | None = None,
     on_analysing: Callable[[], None] | None = None,
-) -> tuple[Result, dict[str, Any]]:
+    trace: bool = True,
+) -> tuple[Result, dict[str, Any] | None]:
     started = time.perf_counter()
     config = config if isinstance(config, Config) else Config.model_validate(config or {})
     run = canonical_run(evaluations, events)
     if run.meta.genome_encoding is None:
         raise SchemaError("The logs have no island_start events and no evaluations, so the genome encoding is unknown.")
-
     features, unusable = build_features(run, config.seed)
+    return final_result(run, features, unusable, config, started, on_analysing, trace)
+
+
+# The Result of a run in canonical order from its features, for both cluster_run and ClusterStream.finish().
+# trace also returns what the verification scripts need.
+def final_result(
+    run: Run,
+    features: FeatureSet,
+    unusable: Unusable,
+    config: Config,
+    started: float,
+    on_analysing: Callable[[], None] | None,
+    trace: bool,
+) -> tuple[Result, dict[str, Any] | None]:
     total = len(run.evaluations)
     usable = features.usable
     issues = build_issues(run.meta, unusable, total, run.conflicts, run.islands)
@@ -138,8 +153,10 @@ def _cluster_run(
         config=config,
         issues=issues,
     )
+    if not trace:
+        return result, None
     node_label_of = dict(zip(usable.tolist(), node_labels.tolist()))
-    trace = {
+    return result, {
         "labels": labels,
         "row_weights": assignment.row_weights,
         "rows": [
@@ -165,4 +182,3 @@ def _cluster_run(
         "budget_per_island": run.meta.budget_per_island,
         "config": config,
     }
-    return result, trace

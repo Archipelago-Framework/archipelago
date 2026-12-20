@@ -9,6 +9,8 @@ from conftest import SyntheticRun, apply_delta, assert_view_matches, make_run, n
 
 import archipelago.result
 from archipelago import Attractors, Attribution, ClusterStream, Config, Result, Unavailable, Update, cluster_run
+from archipelago.records import run_meta
+from archipelago.search.state import columns, to_graph
 
 STREAM_CONFIG = {"lsh": True, "birch": True, "denstream": True}
 
@@ -283,16 +285,53 @@ def test_batch_and_stream_give_the_same_island_ends(run: SyntheticRun, streamed:
         assert [island.end for island in result.islands] == batch
 
 
-def test_applying_all_updates_reproduces_the_final_graph(streamed: dict[str, tuple[list[Update], Result]]) -> None:
-    for updates, result in streamed.values():
+def test_applying_all_updates_reproduces_the_last_live_graph(run: SyntheticRun) -> None:
+    with pytest.MonkeyPatch.context() as patch:
+        patch.setattr("archipelago.stream.WARMUP_ROWS", 50)
+        stream = ClusterStream(STREAM_CONFIG)
         view = new_view()
-        for update in updates:
+        for rows, events in chunks(run, [2, 0, 1], size=13, redeliver=4):
+            update = stream.cluster(rows, events)
             if update.status == "live":
                 apply_delta(view, update.search.graph)
-        # Positions are not compared: finish() refits the layout on every row, which live updates
-        # cannot know about. Everything else is exact (percentile and weight within tolerance).
-        assert_view_matches(view, result.search.graph, skip=("x", "y", "z"))
-        assert all(-1.0 <= view.nodes[n][axis] <= 1.0 for n in view.nodes for axis in "xyz")
+    # The final Result is re-clustered from scratch, so the updates are checked against the stream's own live state.
+    budget = run_meta(stream._log).budget_per_island
+    assert budget is not None
+    live = to_graph(columns(stream._state, dict.fromkeys(stream._span, budget)))
+    assert_view_matches(view, live)
+
+
+ALL_STAGES = [
+    {"lsh": True},
+    {"birch": True},
+    {"denstream": True},
+    {"lsh": True, "birch": True},
+    {"lsh": True, "denstream": True},
+    {"birch": True, "denstream": True},
+    {"lsh": True, "birch": True, "denstream": True},
+]
+SETTINGS = [
+    *ALL_STAGES,
+    {"birch": True, "denstream": True, "detail": 0.5},
+    {"birch": True, "denstream": True, "detail": 2.0},
+    {"lsh": True, "birch": True, "denstream": True, "birch_threshold": 0.05, "denstream_epsilon": 0.2, "denstream_half_life": 20.0},
+]
+
+
+@pytest.mark.parametrize("settings", SETTINGS, ids=lambda settings: "-".join(f"{k}={v}" if v is not True else k for k, v in settings.items()))
+def test_stream_finish_gives_exactly_the_batch_result(run: SyntheticRun, settings: dict[str, Any]) -> None:
+    config = Config(**settings)
+    batch = scrubbed(cluster_run(run.rows, run.events, config))
+    for order, size, redeliver in (([0, 1, 2], 20, 0), ([2, 0, 1], 13, 4)):
+        _, result = stream_through(run, order, size, redeliver, config)
+        assert scrubbed(result) == batch
+
+
+def test_a_stream_that_never_warms_up_still_gives_the_batch_result() -> None:
+    short = make_run(per_island=10, islands=2)
+    updates, result = stream_through(short, [0, 1], size=4, redeliver=1)
+    assert all(update.status == "warming_up" for update in updates)
+    assert scrubbed(result) == scrubbed(cluster_run(short.rows, short.events, STREAM_CONFIG))
 
 
 def test_cluster_run_does_not_depend_on_the_order_the_logs_arrive_in(run: SyntheticRun) -> None:

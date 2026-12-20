@@ -121,14 +121,13 @@ EXACT_NODE_FIELDS = (
 
 # The viewer must equal the exact graph on every exact field; the percentile and weight may lag
 # by the tolerances the module promises.
-def assert_view_matches(view: View, graph: Graph, skip: tuple[str, ...] = ()) -> None:
+def assert_view_matches(view: View, graph: Graph) -> None:
     nodes = graph.nodes
     assert sorted(view.nodes) == nodes.id
     for position, node in enumerate(nodes.id):
         seen = view.nodes[node]
         for name in EXACT_NODE_FIELDS:
-            if name not in skip:
-                assert seen[name] == getattr(nodes, name)[position], (node, name)
+            assert seen[name] == getattr(nodes, name)[position], (node, name)
         assert abs(seen["fitness_percentile"] - nodes.fitness_percentile[position]) <= DRIFT_TOLERANCE, node
         if nodes.weight is not None:
             assert abs(seen["weight"] - nodes.weight[position]) <= WEIGHT_TOLERANCE * abs(seen["weight"]) + 1e-15, node

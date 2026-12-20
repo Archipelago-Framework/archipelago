@@ -4,7 +4,7 @@ from collections.abc import Callable
 from typing import Any
 
 import pytest
-from conftest import SyntheticRun, make_run
+from conftest import SyntheticRun, make_run, scrubbed
 
 from archipelago import ClusterStream, Config, Result, SchemaError, Unavailable, cluster_run
 
@@ -120,17 +120,12 @@ def test_batch_and_stream_degrade_the_same_way(case: str, breaks: Callable[[Synt
     breaks(run)
     batch, streamed = both(run)
 
-    assert batch.issues == streamed.issues
     if warning is None:
         assert batch.issues.warnings == []
     else:
         assert any(warning in text for text in batch.issues.warnings), batch.issues.warnings
-    assert batch.run == streamed.run
-    assert batch.islands == streamed.islands
-    assert batch.history == streamed.history
-    assert batch.migration.routes == streamed.migration.routes
-    assert batch.search.pipeline.counts.evaluations == streamed.search.pipeline.counts.evaluations == 180
-    assert batch.search.pipeline.counts.rows_clustered == streamed.search.pipeline.counts.rows_clustered
+    assert batch.search.pipeline.counts.evaluations == 180
+    assert scrubbed(batch) == scrubbed(streamed)
 
 
 def test_events_without_a_seq_all_count() -> None:

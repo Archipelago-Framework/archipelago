@@ -433,8 +433,8 @@ class StreamDenStream:
         scale = 2.0 ** (-self.lam * (self.now - self.reference))
         return {label: cluster.weight * scale for label, cluster in self.clusters.items()}
 
-    def diagnostics(self, final: bool) -> dict[str, Any]:
-        out: dict[str, Any] = {
+    def diagnostics(self) -> dict[str, Any]:
+        return {
             "epsilon": self.epsilon,
             "epsilon_checkpoints": list(self.epsilons),
             "half_life": self.half_life,
@@ -446,9 +446,3 @@ class StreamDenStream:
             "micro_clusters_surviving": len(self.clusters),
             "clusters_after": len(self.clusters),
         }
-        if final:
-            stats: dict[str, Any] = {"macro_clusters": 0}
-            self.reference = BatchDenStream._rescale(self.clusters, self.now, self.reference, self.lam)
-            BatchDenStream._macro_clusters(self.clusters, self.epsilon, self.mu, stats)
-            out.update(stats)
-        return out

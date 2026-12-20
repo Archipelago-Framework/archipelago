@@ -2,12 +2,12 @@ from __future__ import annotations
 
 import time
 from collections.abc import Callable, Mapping, Sequence
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 from typing import Any
 
 import numpy as np
 
-from .analyses.divergence import island_divergence
+from .batch import final_result
 from .config import (
     CALIBRATION_SAMPLE_SIZE,
     CHECKPOINT_FACTOR,
@@ -20,6 +20,7 @@ from .config import (
 from .encoding import genome as genome_mod
 from .encoding.features import (
     Adapter,
+    FeatureSet,
     FeatureStore,
     Metric,
     Unusable,
@@ -30,7 +31,6 @@ from .encoding.features import (
 from .errors import ClusteringError, SchemaError, UnsupportedEncoding
 from .models import (
     Counts,
-    Divergence,
     EdgeChanges,
     Edges,
     GraphDelta,
@@ -50,7 +50,6 @@ from .models import (
     Resolved,
     Result,
     RunInfo,
-    Search,
     SearchDelta,
     Update,
     WeightChanges,
@@ -59,12 +58,13 @@ from .ordering import Item, Order, ingest, release
 from .records import (
     Evaluation,
     EventLog,
+    Run,
     RunMeta,
     Seen,
     migration_pairs,
     run_meta,
 )
-from .result import build_issues, build_result, history_columns, island_bests, island_entries, migration_routes, pipeline, run_info
+from .result import build_issues, history_columns, island_bests, island_entries, migration_routes, pipeline, run_info
 from .search.delta import Sent, diff
 from .search.layout import (
     JaccardMap,
@@ -92,7 +92,6 @@ from .search.state import (
     kill_labels,
     set_coords,
     shown_nodes,
-    to_graph,
 )
 
 # Distinct genomes whose features streaming keeps (~1-2 KiB each); the cache restarts empty when full.
@@ -208,45 +207,75 @@ class ClusterStream:
         self._take(release(self._order, self._log, final=False))
         return self._update(started)
 
+    # The final Result: the run's rows re-clustered in one whole-run pass, exactly as cluster_run would.
+    # Live updates are a preview; their node ids and positions don't carry over.
     # on_analysing is called once, when clustering is done and the analyses start.
     def finish(self, on_analysing: Callable[[], None] | None = None) -> Result:
         if self._finished:
             raise ClusteringError("This stream is already finished.")
         started = time.perf_counter()
-        self._take(release(self._order, self._log, final=True))
-        meta = run_meta(self._log)
-        if not self._warmed and self._buffer:
-            self._warm_up(finishing=True)
-        self._flush()
-        if self._state is None:
-            self._state = GraphState(maximising=meta.maximising, weighted=self.config.denstream)
-        if self._store is not None and self._store.count:
-            self._fit_layout()
-        diagnostics = self._diagnostics(final=True)
-        self._set_weights()
-        cols = columns(self._state, self._span)
-        graph = to_graph(cols)
-        bests, best_island = island_bests(self._state, cols, self._row_evaluations(), meta.generation_summaries)
-        islands = sorted(set(meta.started_islands) | set(self._span))
         self._finished = True
-        self._elapsed += time.perf_counter() - started
-        if on_analysing is not None:
-            on_analysing()
-        return build_result(
-            meta=meta,
-            islands=islands,
-            search=Search(
-                graph=graph,
-                layout=self._layout_info(),
-                pipeline=self._pipeline(diagnostics, len(graph.nodes.id)),
-            ),
-            bests=bests,
-            best_island=best_island,
+        pending = self._buffer + self._segment
+        for item in release(self._order, self._log, final=True):
+            if item.row is not None:
+                row = self._record_row(item.row)
+                if row is not None:
+                    pending.append(row)
+            else:
+                assert item.event is not None
+                self._pairs.extend(migration_pairs(item.event))
+        meta = run_meta(self._log)
+        encoding = self._encoding or meta.genome_encoding
+        if encoding is None:
+            raise SchemaError("The logs have no island_start events and no evaluations, so the genome encoding is unknown.")
+        if encoding not in genome_mod.ENCODINGS:
+            raise UnsupportedEncoding(f"The genome encoding {encoding!r} isn't supported.")
+
+        metric = (self._adapter or build_adapter(encoding, meta.benchmark_params, self.config.seed)).metric
+        features = self._stored_features(meta, metric, pending)
+        run = Run(
+            meta=replace(meta, genome_encoding=encoding, migrations=tuple(self._pairs)),
             evaluations=self._released,
-            pairs=self._pairs,
-            divergence=self._divergence,
-            config=self.config,
-            issues=self._issues(meta, islands),
+            islands=sorted(set(meta.started_islands) | set(self._span)),
+            conflicts=tuple(self._seen.conflicts),
+        )
+
+        # The live preview is done with; free it before the whole-run pass needs the memory.
+        self._store = self._state = self._lsh = self._birch = self._den = self._jaccard = self._projection = None
+        self._buffer, self._segment, self._cache, self._encoded = [], [], {}, {}
+        self._stage_labels = {"lsh": [], "birch": []}
+
+        # started is moved back by the time the stream already spent clustering, so the pipeline reports the total.
+        result, _ = final_result(run, features, self._unusable, self.config, started - self._elapsed, on_analysing, trace=False)
+        return result
+
+    # Every released row with the features the stream already computed: the store's processed rows, then the pending ones.
+    def _stored_features(self, meta: RunMeta, metric: Metric, pending: list[_Row]) -> FeatureSet:
+        processed = self._store.count if self._store is not None else 0
+        width = self._store.matrix.shape[1] if self._store is not None else max((r.vector.size for r in pending), default=0)
+        matrix = np.zeros((len(self._released), width))
+        usable = np.array(self._row_release + [r.released for r in pending], dtype=np.int64)
+        if self._store is not None:
+            matrix[usable[:processed]] = self._store.rows
+        for r, index in zip(pending, usable[processed:].tolist()):
+            matrix[index, : r.vector.size] = r.vector
+        sets = None
+        if metric is Metric.JACCARD:
+            sets = [np.empty(0, dtype=np.uint64)] * len(self._released)
+            stored = self._store.sets if self._store is not None and self._store.sets is not None else []
+            for index, ids in zip(usable.tolist(), [*stored, *(r.ids for r in pending)]):
+                sets[index] = ids if ids is not None else np.empty(0, dtype=np.uint64)
+        mask = np.zeros(len(self._released), dtype=bool)
+        mask[usable] = True
+        return FeatureSet(
+            matrix=matrix,
+            metric=metric,
+            hashes=[ev.genome_hash for ev in self._released],
+            mask=mask,
+            times=np.array([ev.t_wall + meta.clock_offsets.get(ev.island_id, 0.0) for ev in self._released], dtype=np.float64),
+            islands=np.array([ev.island_id for ev in self._released], dtype=np.int64),
+            generations=np.array([ev.generation for ev in self._released], dtype=np.int64),
+            sets=sets,
         )
 
     # --- ingest and release ---
@@ -277,6 +306,18 @@ class ClusterStream:
         return self._adapter
 
     def _take_row(self, ev: Evaluation) -> None:
+        row = self._record_row(ev)
+        if row is None:
+            return
+        if self._warmed:
+            self._segment.append(row)
+        else:
+            self._buffer.append(row)
+            if len(self._buffer) == WARMUP_ROWS:
+                self._warm_up()
+
+    # Note a released row and encode it; None when the graph can't use it.
+    def _record_row(self, ev: Evaluation) -> _Row | None:
         adapter = self._ensure_adapter(ev)
         released = len(self._released)
         self._released.append(ev)
@@ -288,7 +329,7 @@ class ClusterStream:
             self._unusable_ids.add(ev.individual_id)
             for index in self._waiting.pop(ev.individual_id, []):
                 self._resolve(index)
-            return
+            return None
 
         corrected = ev.t_wall + self._log.clock_offsets.get(ev.island_id, 0.0)
         if self._t0 is None:
@@ -296,13 +337,7 @@ class ClusterStream:
         self._last_clock = max(corrected - self._t0, self._last_clock)
         vector, ids = encoded
         self._width = vector.size
-        row = _Row(ev, vector, ids, self._last_clock, released)
-        if self._warmed:
-            self._segment.append(row)
-        else:
-            self._buffer.append(row)
-            if len(self._buffer) == WARMUP_ROWS:
-                self._warm_up(finishing=False)
+        return _Row(ev, vector, ids, self._last_clock, released)
 
     # --- calibration ---
 
@@ -336,12 +371,12 @@ class ClusterStream:
 
     # Auto half-life: a fraction of the run's time span, projected from how much of the
     # evaluation budget has been released so far.
-    def _half_life(self, count: int, finishing: bool) -> float:
+    def _half_life(self, count: int) -> float:
         if self.config.denstream_half_life is not None:
             return float(self.config.denstream_half_life)
         span = self._row_clock[count - 1]
         budget = run_meta(self._log).evaluation_budget
-        if budget and not finishing:
+        if budget:
             span *= max(1.0, float(budget) / (self._row_release[count - 1] + 1))
         return _round(max(span * HALF_LIFE_FRACTION, 1e-9))
 
@@ -363,7 +398,7 @@ class ClusterStream:
             }
         )
 
-    def _warm_up(self, finishing: bool) -> None:
+    def _warm_up(self) -> None:
         rows = self._buffer
         self._buffer = []
         meta = run_meta(self._log)
@@ -383,11 +418,11 @@ class ClusterStream:
         self._state = GraphState(maximising=meta.maximising, weighted=config.denstream)
         if uses_jaccard_map(meta, self._store.metric):
             self._jaccard = JaccardMap()
-            self._process(rows, np.zeros((len(rows), 3)), stored=True, warm=finishing)
+            self._process(rows, np.zeros((len(rows), 3)), stored=True)
             self._fit_layout()
         else:
             self._projection, coords = fit(matrix, config.seed)
-            self._process(rows, coords, stored=True, warm=finishing)
+            self._process(rows, coords, stored=True)
         self._warmed = True
         self._refit = True
 
@@ -400,7 +435,7 @@ class ClusterStream:
             assert self._store is not None
             room = self._next_checkpoint - self._store.count
             chunk, self._segment = self._segment[:room], self._segment[room:]
-            self._process(chunk, None, stored=False, warm=False)
+            self._process(chunk, None, stored=False)
             if self._store.count == self._next_checkpoint:
                 self._checkpoint()
 
@@ -428,7 +463,7 @@ class ClusterStream:
             if self.config.denstream_epsilon is None:
                 self._den.set_epsilon(self._denstream_epsilon(count))
             if self.config.denstream_half_life is None:
-                self._den.set_half_life(self._half_life(count, finishing=False))
+                self._den.set_half_life(self._half_life(count))
         self._fit_layout()
         self._refit = True
         self._checkpoint_record(count)
@@ -436,9 +471,7 @@ class ClusterStream:
 
     # Label rows stage by stage. Each stage only looks at earlier rows and earlier stages, so
     # running a stage over the whole chunk before the next equals going row by row.
-    # warm: rows are the warm-up buffer (DenStream is calibrated in between); finishing tells
-    # the half-life not to project the span forward.
-    def _process(self, rows: list[_Row], coords: np.ndarray | None, stored: bool, warm: bool) -> None:
+    def _process(self, rows: list[_Row], coords: np.ndarray | None, stored: bool) -> None:
         assert self._store is not None and self._state is not None
         if not rows:
             return
@@ -486,7 +519,7 @@ class ClusterStream:
         if self.config.denstream:
             if self._den is None:
                 count = self._store.count
-                self._den = StreamDenStream(self.config, self._denstream_epsilon(count), self._half_life(count, finishing=warm), matrix.shape[1])
+                self._den = StreamDenStream(self.config, self._denstream_epsilon(count), self._half_life(count), matrix.shape[1])
             upstream = birch_labels if self._birch is not None else lsh_labels
             for i, entry in enumerate(entries):
                 cached = None if first[i] else entry[2]
@@ -565,25 +598,14 @@ class ClusterStream:
     def _row_evaluations(self) -> list[Evaluation]:
         return [self._released[i] for i in self._row_release]
 
-    def _divergence(self) -> Divergence:
-        evs = self._row_evaluations()
-        matrix = self._store.rows if self._store is not None else np.zeros((0, 0))
-        return island_divergence(
-            matrix,
-            np.array([ev.island_id for ev in evs], dtype=np.int64),
-            np.array([ev.generation for ev in evs], dtype=np.int64),
-            np.array([ev.seq for ev in evs], dtype=np.int64),
-            self.config.seed,
-        )
-
-    def _diagnostics(self, final: bool) -> dict[str, dict[str, Any]]:
+    def _diagnostics(self) -> dict[str, dict[str, Any]]:
         out: dict[str, dict[str, Any]] = {}
         if self._lsh is not None:
             out["lsh"] = self._lsh.diagnostics()
         if self._birch is not None:
             out["birch"] = self._birch.diagnostics()
         if self._den is not None:
-            out["denstream"] = {**self._den.diagnostics(final), **self._calibration}
+            out["denstream"] = {**self._den.diagnostics(), **self._calibration}
         return out
 
     def _pipeline(self, diagnostics: dict[str, dict[str, Any]], nodes: int) -> Pipeline:
@@ -595,8 +617,8 @@ class ClusterStream:
         )
         return pipeline(self.config.stages, counts, self._resolved, diagnostics, self._elapsed)
 
-    def _issues(self, meta: RunMeta | None, islands: list[int] | None = None) -> Issues:
-        return build_issues(meta, self._unusable, len(self._released), self._seen.conflicts, islands)
+    def _issues(self, meta: RunMeta | None) -> Issues:
+        return build_issues(meta, self._unusable, len(self._released), self._seen.conflicts)
 
     def _update(self, started: float) -> Update:
         meta = run_meta(self._log) if self._log.start is not None else None
@@ -622,7 +644,7 @@ class ClusterStream:
         refit = self._refit
         self._refit = False
         delta = diff(self._sent, cols, state.nodes, state.edges, state.migrations, refit)
-        diagnostics = self._diagnostics(final=False)
+        diagnostics = self._diagnostics()
         run, islands, history = self._progress(meta, cols)
         self._elapsed += time.perf_counter() - started
         return Update.model_construct(
