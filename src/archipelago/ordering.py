@@ -1,7 +1,6 @@
 from __future__ import annotations
 
 import heapq
-from bisect import insort
 from collections import deque
 from collections.abc import Mapping, Sequence
 from dataclasses import dataclass, field
@@ -40,6 +39,8 @@ class Item:
 class Order:
     queues: dict[int, deque[Item]] = field(default_factory=dict)
     released_seq: dict[int, int] = field(default_factory=dict)
+    # Islands with a record queued out of seq order; release sorts them once.
+    unsorted: set[int] = field(default_factory=set)
 
 
 # Redelivered records are dropped before they get here (records.first_row, first_event).
@@ -47,12 +48,9 @@ def enqueue(order: Order, item: Item) -> None:
     if item.seq <= order.released_seq.get(item.island, -1):
         raise SchemaError(f"Island {item.island}'s record {item.seq} arrived after later records were already processed.")
     queue = order.queues.setdefault(item.island, deque())
-    if not queue or queue[-1].seq < item.seq:
-        queue.append(item)
-    else:
-        items = list(queue)
-        insort(items, item)
-        order.queues[item.island] = deque(items)
+    if queue and queue[-1].seq >= item.seq:
+        order.unsorted.add(item.island)
+    queue.append(item)
 
 
 def _ready(log: EventLog) -> bool:
@@ -72,6 +70,10 @@ def _blocked(order: Order, log: EventLog, island: int) -> bool:
 def release(order: Order, log: EventLog, final: bool) -> list[Item]:
     if not final and not _ready(log):
         return []
+    # sorted is stable, so records with the same seq keep their arrival order.
+    for island in order.unsorted:
+        order.queues[island] = deque(sorted(order.queues[island]))
+    order.unsorted.clear()
     offsets = log.clock_offsets
     heads = [(queue[0].t_wall + offsets.get(island, 0.0), island, queue[0].seq) for island, queue in order.queues.items() if queue]
     heapq.heapify(heads)
