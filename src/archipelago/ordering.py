@@ -3,21 +3,25 @@ from __future__ import annotations
 import heapq
 from collections import deque
 from collections.abc import Mapping, Sequence
-from dataclasses import dataclass, field
+from dataclasses import dataclass, field, replace
 from typing import Any
 
-from .errors import SchemaError
+from .encoding import genome as genome_mod
+from .errors import SchemaError, UnsupportedEncoding
 from .records import (
     Evaluation,
     EventLog,
+    Run,
     Seen,
     apply_event,
     arrival_position,
     count_migrants,
     first_event,
     first_row,
+    migration_pairs,
     optional_count,
     parse_row,
+    run_meta,
 )
 
 
@@ -110,3 +114,31 @@ def ingest(order: Order, log: EventLog, seen: Seen, rows: Sequence[Mapping[str, 
         if first_row(seen, ev):
             enqueue(order, Item(seq=ev.seq, island=ev.island_id, t_wall=ev.t_wall, row=ev))
     return rows_seen
+
+
+# A finished run's logs, with its rows and migrant pairs in canonical order: the order a stream releases them in.
+def canonical_run(rows: Sequence[Mapping[str, Any]], events: Sequence[Mapping[str, Any]]) -> Run:
+    order, log, seen = Order(), EventLog(), Seen()
+    ingest(order, log, seen, rows, events, 0)
+    evaluations: list[Evaluation] = []
+    for item in release(order, log, final=True):
+        if item.row is not None:
+            evaluations.append(item.row)
+        else:
+            assert item.event is not None
+            log.migrations.extend(migration_pairs(item.event))
+    meta = run_meta(log)
+
+    # With no island_start events the encoding falls back to the first row's.
+    encoding = meta.genome_encoding
+    if encoding is None and evaluations:
+        encoding = evaluations[0].genome_encoding
+        meta = replace(meta, genome_encoding=encoding)
+    if encoding is not None and encoding not in genome_mod.ENCODINGS:
+        raise UnsupportedEncoding(f"The genome encoding {encoding!r} isn't supported.")
+    for ev in evaluations:
+        if ev.genome_encoding != encoding:
+            raise SchemaError(f"Evaluation {ev.individual_id} uses the genome encoding {ev.genome_encoding!r}, but the run uses {encoding!r}.")
+
+    islands = sorted(set(meta.started_islands) | {ev.island_id for ev in evaluations})
+    return Run(meta=meta, evaluations=evaluations, islands=islands, conflicts=tuple(seen.conflicts))

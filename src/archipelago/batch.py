@@ -11,7 +11,7 @@ from .config import Config
 from .encoding.features import build_features
 from .errors import SchemaError
 from .models import Counts, Result, Search
-from .records import parse_run
+from .ordering import canonical_run
 from .result import build_issues, build_result, island_bests, pipeline
 from .search.grouping import majority_labels
 from .search.layout import JaccardMap, fit, jaccard_info, layout_info, refit_map, row_coords, uses_jaccard_map
@@ -41,7 +41,7 @@ def _cluster_run(
 ) -> tuple[Result, dict[str, Any]]:
     started = time.perf_counter()
     config = config if isinstance(config, Config) else Config.model_validate(config or {})
-    run = parse_run(evaluations, events)
+    run = canonical_run(evaluations, events)
     if run.meta.genome_encoding is None:
         raise SchemaError("The logs have no island_start events and no evaluations, so the genome encoding is unknown.")
 

@@ -10,7 +10,7 @@ import numpy as np
 from archipelago.analyses.attractors.episodes import detect_episodes
 from archipelago.analyses.attractors.locations import Representative, assign_locations, with_location
 from archipelago.config import DRIFT_TOLERANCE, WEIGHT_TOLERANCE, AttractorConfig
-from archipelago.models import AttractorEpisode, Graph, GraphDelta
+from archipelago.models import AttractorEpisode, Graph, GraphDelta, Result
 from archipelago.records import Evaluation, IslandEndEvent, RunMeta
 from archipelago.search.state import GraphState, add_rows
 
@@ -35,6 +35,13 @@ def add_spec(state: GraphState, rows: list[SpecRow], coords: np.ndarray | None =
         coords,
         None if arrival is None else np.array(arrival, dtype=bool),
     )
+
+
+# A Result without its clustering time, the one field two runs of the same logs may differ in.
+def scrubbed(result: Result) -> dict[str, Any]:
+    dump = result.model_dump()
+    dump["search"]["pipeline"]["elapsed_seconds"] = 0.0
+    return dump
 
 
 # A minimal viewer: holds what the deltas have told it, in the order GraphDelta documents.

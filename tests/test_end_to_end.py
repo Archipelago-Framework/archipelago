@@ -5,7 +5,7 @@ from collections.abc import Iterator
 from typing import Any
 
 import pytest
-from conftest import SyntheticRun, apply_delta, assert_view_matches, make_run, new_view
+from conftest import SyntheticRun, apply_delta, assert_view_matches, make_run, new_view, scrubbed
 
 import archipelago.result
 from archipelago import Attractors, Attribution, ClusterStream, Config, Result, Unavailable, Update, cluster_run
@@ -102,12 +102,6 @@ def streamed(run: SyntheticRun) -> dict[str, tuple[list[Update], Result]]:
         "a": stream_through(run, [0, 1, 2], size=20, redeliver=0),
         "b": stream_through(run, [2, 0, 1], size=13, redeliver=4),
     }
-
-
-def scrubbed(result: Result) -> dict[str, Any]:
-    dump = result.model_dump()
-    dump["search"]["pipeline"]["elapsed_seconds"] = 0.0
-    return dump
 
 
 def test_stream_result_is_independent_of_chunking_interleaving_and_redelivery(streamed: dict[str, tuple[list[Update], Result]]) -> None:
@@ -299,6 +293,12 @@ def test_applying_all_updates_reproduces_the_final_graph(streamed: dict[str, tup
         # cannot know about. Everything else is exact (percentile and weight within tolerance).
         assert_view_matches(view, result.search.graph, skip=("x", "y", "z"))
         assert all(-1.0 <= view.nodes[n][axis] <= 1.0 for n in view.nodes for axis in "xyz")
+
+
+def test_cluster_run_does_not_depend_on_the_order_the_logs_arrive_in(run: SyntheticRun) -> None:
+    rows = run.rows[::-1]
+    events = [*run.start, *run.end, *(e for e in run.events[::-1] if e["type"] == "migration_arrive")]
+    assert scrubbed(cluster_run(rows, events, STREAM_CONFIG)) == scrubbed(cluster_run(run.rows, run.events, STREAM_CONFIG))
 
 
 def test_batch_and_stream_pick_the_same_bests_and_convergence(run: SyntheticRun, streamed: dict[str, tuple[list[Update], Result]]) -> None:

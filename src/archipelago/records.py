@@ -1,15 +1,14 @@
 from __future__ import annotations
 
 from collections import Counter
-from collections.abc import Callable, Mapping, Sequence
+from collections.abc import Callable, Mapping
 from dataclasses import dataclass, field
 from math import isfinite
 from typing import Any, NamedTuple
 
 from pydantic import BaseModel, ValidationError
 
-from .encoding import genome as genome_mod
-from .errors import SchemaError, UnsupportedEncoding
+from .errors import SchemaError
 
 
 class Evaluation(NamedTuple):
@@ -201,10 +200,6 @@ def parse_row(row: object, index: int) -> Evaluation:
     )
 
 
-def parse_evaluations(rows: Sequence[Mapping[str, Any]]) -> list[Evaluation]:
-    return [parse_row(row, i) for i, row in enumerate(rows)]
-
-
 def optional_count(value: Any) -> int | None:
     return value if type(value) is int and value >= 0 else None
 
@@ -232,8 +227,8 @@ def _ids(event: Mapping[str, Any], key: str) -> list[Any]:
     return value if isinstance(value, list) else []
 
 
-# What the events have said so far. Batch folds every event at once; streaming folds them as
-# they arrive (migration_arrive events go through the stream's ordering instead).
+# What the events have said so far, folded in as they arrive.
+# migration_arrive events go through the canonical ordering instead (see ordering.ingest).
 @dataclass
 class EventLog:
     start: Mapping[str, Any] | None = None
@@ -403,9 +398,6 @@ def apply_event(log: EventLog, event: Mapping[str, Any]) -> None:
         elif direction is not None:
             log.ignored["generation_end", "maximising"] += 1
         record_generation(log, event)
-    elif kind == "migration_arrive" and arrival_position(log, event) is not None:
-        log.migrations.extend(migration_pairs(event))
-        count_migrants(log, event)
 
 
 def _event_warnings(log: EventLog) -> list[str]:
@@ -498,32 +490,3 @@ def run_meta(log: EventLog) -> RunMeta:
         warnings=tuple(warnings + _event_warnings(log)),
         island_algorithm_params=dict(log.island_algorithm_params),
     )
-
-
-def parse_events(events: Sequence[Mapping[str, Any]], seen: Seen | None = None) -> RunMeta:
-    log = EventLog()
-    seen = seen if seen is not None else Seen()
-    for event in events:
-        if first_event(seen, event):
-            apply_event(log, event)
-    return run_meta(log)
-
-
-def parse_run(rows: Sequence[Mapping[str, Any]], events: Sequence[Mapping[str, Any]]) -> Run:
-    seen = Seen()
-    meta = parse_events(events, seen)
-    evaluations = [ev for ev in parse_evaluations(rows) if first_row(seen, ev)]
-
-    # With no island_start events the encoding falls back to the first row's.
-    encoding = meta.genome_encoding
-    if encoding is None and evaluations:
-        encoding = evaluations[0].genome_encoding
-        meta = RunMeta(**{**meta.__dict__, "genome_encoding": encoding})
-    if encoding is not None and encoding not in genome_mod.ENCODINGS:
-        raise UnsupportedEncoding(f"The genome encoding {encoding!r} isn't supported.")
-    for ev in evaluations:
-        if ev.genome_encoding != encoding:
-            raise SchemaError(f"Evaluation {ev.individual_id} uses the genome encoding {ev.genome_encoding!r}, but the run uses {encoding!r}.")
-
-    islands = sorted(set(meta.started_islands) | {ev.island_id for ev in evaluations})
-    return Run(meta=meta, evaluations=evaluations, islands=islands, conflicts=tuple(seen.conflicts))
