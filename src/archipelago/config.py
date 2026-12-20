@@ -23,6 +23,10 @@ CALIBRATION_SAMPLE_SIZE = 2000
 # DenStream epsilon. Higher -> bigger radius -> more merging -> fewer nodes.
 NEIGHBOUR_PERCENTILE = 50.0
 
+# Auto DenStream epsilon is capped at this share of its points' RMS radius, or one micro-cluster can take them all.
+# Lower -> the cap acts on more runs; at 0.95 it changed only the one collapsing run of 10 archived runs.
+EPSILON_RADIUS_CAP = 0.95
+
 # Which percentile of random-pair distances becomes the auto LSH bucket width (real-vector
 # runs only). Higher -> wider buckets -> fewer, bigger blocks.
 LSH_WIDTH_PERCENTILE = 20.0

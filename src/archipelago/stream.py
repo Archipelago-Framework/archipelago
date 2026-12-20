@@ -87,7 +87,7 @@ from .search.layout import (
 )
 from .search.stages.birch import StreamBirch
 from .search.stages.calibrate import neighbour_distance, pair_distance
-from .search.stages.denstream import StreamDenStream
+from .search.stages.denstream import StreamDenStream, auto_epsilon
 from .search.stages.lsh import StreamLSH
 from .search.state import (
     GraphState,
@@ -195,6 +195,8 @@ class ClusterStream:
         self._checkpoints: list[dict[str, Any]] = []
         self._next_checkpoint = WARMUP_ROWS * CHECKPOINT_FACTOR
         self._resolved: dict[str, float | None] = dict.fromkeys(Resolved.model_fields)
+        # The values behind the latest auto DenStream epsilon, for the diagnostics.
+        self._calibration: dict[str, Any] = {}
 
         # Migrant pairs waiting for a row: individual id -> indices into _pairs.
         self._pairs: list[tuple[str, str]] = []
@@ -351,8 +353,8 @@ class ClusterStream:
             points = sums / np.bincount(labels, minlength=groups)[:, None]
         else:
             points = matrix
-        measured = neighbour_distance(points, CALIBRATION_SAMPLE_SIZE, NEIGHBOUR_PERCENTILE, self.config.seed)
-        return _round(max(self._detail(measured), 1e-12))
+        epsilon, self._calibration = auto_epsilon(points, self.config)
+        return _round(epsilon)
 
     # Auto half-life: a fraction of the run's time span, projected from how much of the
     # evaluation budget has been released so far.
@@ -603,7 +605,7 @@ class ClusterStream:
         if self._birch is not None:
             out["birch"] = self._birch.diagnostics()
         if self._den is not None:
-            out["denstream"] = self._den.diagnostics(final)
+            out["denstream"] = {**self._den.diagnostics(final), **self._calibration}
         return out
 
     def _pipeline(self, diagnostics: dict[str, dict[str, Any]], nodes: int) -> Pipeline:
