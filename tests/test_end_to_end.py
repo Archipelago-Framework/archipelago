@@ -334,6 +334,23 @@ def test_a_stream_that_never_warms_up_still_gives_the_batch_result() -> None:
     assert scrubbed(result) == scrubbed(cluster_run(short.rows, short.events, STREAM_CONFIG))
 
 
+# Without num_islands the stream can't tell an island is missing, so it releases island 0's records before island 1 starts.
+def test_a_late_island_without_num_islands_still_gives_the_batch_result() -> None:
+    late = make_run(per_island=100, islands=2)
+    run_start, island_0, island_1 = (dict(event) for event in late.start)
+    run_start.pop("num_islands")
+    rows = {island: [r for kind, r in late.records[island] if kind == "row"] for island in (0, 1)}
+    arrivals = {island: [r for kind, r in late.records[island] if kind == "event"] for island in (0, 1)}
+    with pytest.MonkeyPatch.context() as patch:
+        patch.setattr("archipelago.stream.WARMUP_ROWS", 20)
+        stream = ClusterStream(STREAM_CONFIG)
+        stream.cluster(rows[0], [run_start, island_0, *arrivals[0]])
+        stream.cluster(rows[1], [island_1, *arrivals[1], *late.end])
+        streamed = stream.finish()
+    batch = cluster_run(rows[0] + rows[1], [run_start, island_0, island_1, *arrivals[0], *arrivals[1], *late.end], STREAM_CONFIG)
+    assert scrubbed(streamed) == scrubbed(batch)
+
+
 def test_cluster_run_does_not_depend_on_the_order_the_logs_arrive_in(run: SyntheticRun) -> None:
     rows = run.rows[::-1]
     events = [*run.start, *run.end, *(e for e in run.events[::-1] if e["type"] == "migration_arrive")]

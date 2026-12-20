@@ -25,6 +25,7 @@ from .encoding.features import (
     Metric,
     Unusable,
     build_adapter,
+    build_features,
     store_rows,
     usable_encoding,
 )
@@ -54,7 +55,7 @@ from .models import (
     Update,
     WeightChanges,
 )
-from .ordering import Item, Order, ingest, release
+from .ordering import Item, Order, enqueue, ingest, release
 from .records import (
     Evaluation,
     EventLog,
@@ -194,6 +195,8 @@ class ClusterStream:
         # Migrant pairs waiting for a row: individual id -> indices into _pairs.
         self._pairs: list[tuple[str, str]] = []
         self._waiting: dict[str, list[int]] = {}
+        # Every released migration_arrive event, for finish() to put back in canonical order.
+        self._arrivals: list[Item] = []
         # (island, generation) of the summaries already sent in an update.
         self._summaries_sent: set[tuple[int, int]] = set()
 
@@ -222,8 +225,7 @@ class ClusterStream:
                 if row is not None:
                     pending.append(row)
             else:
-                assert item.event is not None
-                self._pairs.extend(migration_pairs(item.event))
+                self._arrivals.append(item)
         meta = run_meta(self._log)
         encoding = self._encoding or meta.genome_encoding
         if encoding is None:
@@ -231,14 +233,27 @@ class ClusterStream:
         if encoding not in genome_mod.ENCODINGS:
             raise UnsupportedEncoding(f"The genome encoding {encoding!r} isn't supported.")
 
-        metric = (self._adapter or build_adapter(encoding, meta.benchmark_params, self.config.seed)).metric
-        features = self._stored_features(meta, metric, pending)
+        # An island that starts late in a run without num_islands is released out of canonical order, so the final pass rebuilds it.
+        order = Order()
+        for ev in self._released:
+            enqueue(order, Item(seq=ev.seq, island=ev.island_id, t_wall=ev.t_wall, row=ev))
+        for arrival in self._arrivals:
+            enqueue(order, arrival)
+        canonical = release(order, self._log, final=True)
+        evaluations = [item.row for item in canonical if item.row is not None]
+        pairs = tuple(pair for item in canonical if item.event is not None for pair in migration_pairs(item.event))
         run = Run(
-            meta=replace(meta, genome_encoding=encoding, migrations=tuple(self._pairs)),
-            evaluations=self._released,
+            meta=replace(meta, genome_encoding=encoding, migrations=pairs),
+            evaluations=evaluations,
             islands=sorted(set(meta.started_islands) | set(self._span)),
             conflicts=tuple(self._seen.conflicts),
         )
+        if evaluations == self._released:
+            metric = (self._adapter or build_adapter(encoding, meta.benchmark_params, self.config.seed)).metric
+            features, unusable = self._stored_features(meta, metric, pending), self._unusable
+        else:
+            # Which rows are malformed depends on the order too (a genome's length is checked against the first one).
+            features, unusable = build_features(run, self.config.seed)
 
         # The live preview is done with; free it before the whole-run pass needs the memory.
         self._store = self._state = self._lsh = self._birch = self._den = self._jaccard = self._projection = None
@@ -246,7 +261,7 @@ class ClusterStream:
         self._stage_labels = {"lsh": [], "birch": []}
 
         # started is moved back by the time the stream already spent clustering, so the pipeline reports the total.
-        result, _ = final_result(run, features, self._unusable, self.config, started - self._elapsed, on_analysing, trace=False)
+        result, _ = final_result(run, features, unusable, self.config, started - self._elapsed, on_analysing, trace=False)
         return result
 
     # Every released row with the features the stream already computed: the store's processed rows, then the pending ones.
@@ -287,6 +302,7 @@ class ClusterStream:
             else:
                 # Rows released before this event must be in the graph to resolve its pairs.
                 self._flush()
+                self._arrivals.append(item)
                 assert item.event is not None
                 for pair in migration_pairs(item.event):
                     self._pairs.append(pair)
