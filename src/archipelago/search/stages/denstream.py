@@ -8,12 +8,13 @@ from sklearn.cluster import DBSCAN
 
 from ...config import (
     CALIBRATION_SAMPLE_SIZE,
+    EPSILON_RADIUS_CAP,
     HALF_LIFE_FRACTION,
     NEIGHBOUR_PERCENTILE,
     Config,
 )
 from ...encoding.features import FeatureSet
-from .calibrate import neighbour_distance
+from .calibrate import neighbour_distance, rms_radius
 from .cf import radius_if_added
 
 
@@ -38,6 +39,16 @@ class MicroCluster:
         self.weight += weight
         self.cf1 += point * weight
         self.cf2 += float(point @ point) * weight
+
+
+# Auto epsilon: the points' neighbour distance over detail, capped below their radius as one cluster, with the values behind it.
+def auto_epsilon(points: np.ndarray, config: Config) -> tuple[float, dict[str, Any]]:
+    uncapped = neighbour_distance(points, CALIBRATION_SAMPLE_SIZE, NEIGHBOUR_PERCENTILE, config.seed) / config.detail
+    radius = rms_radius(points)
+    # Without spread (one point, or all the same) every epsilon groups them the same way, so there is nothing to cap.
+    capped = radius > 0 and uncapped > EPSILON_RADIUS_CAP * radius
+    epsilon = EPSILON_RADIUS_CAP * radius if capped else uncapped
+    return max(epsilon, 1e-12), {"epsilon_uncapped": uncapped, "radius_rms": radius, "epsilon_capped": capped}
 
 
 def prune_period_for(potential_threshold: float, lam: float) -> float:
@@ -98,18 +109,11 @@ class BatchDenStream:
             return labels
 
         points, weights, times, row_to_point = self._summarise(features, groups, rows)
-        epsilon = self.config.denstream_epsilon
-        if epsilon is None:
-            epsilon = (
-                neighbour_distance(
-                    points,
-                    CALIBRATION_SAMPLE_SIZE,
-                    NEIGHBOUR_PERCENTILE,
-                    self.config.seed,
-                )
-                / self.config.detail
-            )
-        epsilon = max(float(epsilon), 1e-12)
+        calibration: dict[str, Any] = {}
+        if self.config.denstream_epsilon is None:
+            epsilon, calibration = auto_epsilon(points, self.config)
+        else:
+            epsilon = max(float(self.config.denstream_epsilon), 1e-12)
 
         span = float(times.max() - times.min()) if times.size else 1.0
         half_life = self.config.denstream_half_life
@@ -134,6 +138,8 @@ class BatchDenStream:
         self._diagnostics.update(
             {
                 "epsilon": epsilon,
+                **calibration,
+                "largest_share": float(np.bincount(labels[rows]).max() / rows.size),
                 "half_life": float(half_life),
                 "time_span": span,
                 "prune_period": None if prune_period == math.inf else int(prune_period),
@@ -427,8 +433,8 @@ class StreamDenStream:
         scale = 2.0 ** (-self.lam * (self.now - self.reference))
         return {label: cluster.weight * scale for label, cluster in self.clusters.items()}
 
-    def diagnostics(self, final: bool) -> dict[str, Any]:
-        out: dict[str, Any] = {
+    def diagnostics(self) -> dict[str, Any]:
+        return {
             "epsilon": self.epsilon,
             "epsilon_checkpoints": list(self.epsilons),
             "half_life": self.half_life,
@@ -440,9 +446,3 @@ class StreamDenStream:
             "micro_clusters_surviving": len(self.clusters),
             "clusters_after": len(self.clusters),
         }
-        if final:
-            stats: dict[str, Any] = {"macro_clusters": 0}
-            self.reference = BatchDenStream._rescale(self.clusters, self.now, self.reference, self.lam)
-            BatchDenStream._macro_clusters(self.clusters, self.epsilon, self.mu, stats)
-            out.update(stats)
-        return out

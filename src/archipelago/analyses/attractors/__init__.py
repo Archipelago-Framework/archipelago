@@ -13,9 +13,6 @@ from .network import build_network
 
 def analyse_attractors(evaluations: Sequence[Evaluation], meta: RunMeta, config: Config) -> Attractors | Unavailable:
     settings = config.attractors
-    if not meta.objective_direction_recorded:
-        return Unavailable(detail="The runner didn't record whether the objective is minimised or maximised.")
-
     stalls, coverage = detect_episodes(evaluations, meta, settings)
     if not coverage.included_islands:
         reasons = "".join(f" Island {issue.island}: {issue.reason}" for issue in coverage.excluded_islands)
@@ -29,7 +26,7 @@ def analyse_attractors(evaluations: Sequence[Evaluation], meta: RunMeta, config:
     unlocated = sum(ep.node_id is None for ep in episodes)
     if unlocated:
         coverage = coverage.model_copy(update={"unlocated_episodes": unlocated, "complete": False})
-    layout, coordinates = build_layout(representatives, encoding, meta.benchmark_params, config.seed)
+    layout, coordinates = build_layout(representatives, encoding, meta.benchmark_params, config.seed, meta.problem)
     attractor_nodes, edges = build_network(episodes, representatives, coordinates)
     return Attractors(
         settings=settings,

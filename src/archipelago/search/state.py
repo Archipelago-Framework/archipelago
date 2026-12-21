@@ -211,12 +211,19 @@ def set_coords(state: GraphState, coords: np.ndarray) -> None:
 # Exact columns of every shown node, in id order, plus the edges and migrations between shown nodes.
 # A node is shown while live, and after it fades for as long as it holds an island's best row.
 # progress divides each node's mean eval_index by span[island], the per-island budget while live or the evaluation count at the end.
+def shown_nodes(state: GraphState, best_rows: dict[int, int] | None = None) -> np.ndarray:
+    best_rows = island_best_rows(state) if best_rows is None else best_rows
+    shown = state.alive[: state.nodes].copy()
+    shown[state.row_node[list(best_rows.values())]] = True
+    return np.flatnonzero(shown)
+
+
 def columns(state: GraphState, span: dict[int, int]) -> dict[str, Any]:
     best_rows = island_best_rows(state)
     run_best = run_best_row(state, best_rows)
-    shown = state.alive[: state.nodes].copy()
-    shown[state.row_node[list(best_rows.values())]] = True
-    ids = np.flatnonzero(shown)
+    ids = shown_nodes(state, best_rows)
+    shown = np.zeros(state.nodes, dtype=bool)
+    shown[ids] = True
     island = state.island[ids]
     label = state.label[ids]
     visits = state.visits[ids]

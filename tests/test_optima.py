@@ -6,7 +6,7 @@ import pytest
 from archipelago.analyses.migration_outcomes import build_migration_outcomes
 from archipelago.analyses.optima import build_optima
 from archipelago.models import Optima, Unavailable
-from archipelago.records import parse_run
+from archipelago.ordering import canonical_run
 
 # Eight cities on a circle: the best tour walks the rim.
 CITIES = [(cos(2 * pi * k / 8), sin(2 * pi * k / 8)) for k in range(8)]
@@ -59,7 +59,7 @@ def _tsp_run(scramble_offset: float = 0.0, problem: dict[str, Any] | None = None
             for g, row in enumerate(rows)
         ),
     ]
-    return parse_run(rows, events)
+    return canonical_run(rows, events)
 
 
 def test_lon_samples_the_tsp_reference_and_places_the_island_leaders_in_it() -> None:
@@ -119,6 +119,8 @@ def test_a_descendant_counts_only_until_the_next_delivery_reaches_the_island() -
             {
                 "type": "migration_arrive",
                 "island_id": 1,
+                "seq": seq,
+                "t_wall": float(seq),
                 "source_island": 0,
                 "dest_island": 1,
                 "dest_generation": generation,
@@ -126,10 +128,10 @@ def test_a_descendant_counts_only_until_the_next_delivery_reaches_the_island() -
                 "origin_individual_ids": [origin],
                 "arrived_individual_ids": [arrival],
             }
-            for origin, arrival, generation in (("s0", "m1", 1), ("s1", "m2", 3))
+            for origin, arrival, generation, seq in (("s0", "m1", 1, 100), ("s1", "m2", 3, 101))
         ),
     ]
-    run = parse_run(rows, events)
+    run = canonical_run(rows, events)
     outcomes = build_migration_outcomes(run.meta, run.evaluations, run.meta.migrations)
 
     assert outcomes.migrant == [12.0, 7.5]

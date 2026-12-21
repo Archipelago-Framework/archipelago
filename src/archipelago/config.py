@@ -23,6 +23,10 @@ CALIBRATION_SAMPLE_SIZE = 2000
 # DenStream epsilon. Higher -> bigger radius -> more merging -> fewer nodes.
 NEIGHBOUR_PERCENTILE = 50.0
 
+# Auto DenStream epsilon is capped at this share of its points' RMS radius, or one micro-cluster can take them all.
+# Lower -> the cap acts on more runs; at 0.95 it changed only the one collapsing run of 10 archived runs.
+EPSILON_RADIUS_CAP = 0.95
+
 # Which percentile of random-pair distances becomes the auto LSH bucket width (real-vector
 # runs only). Higher -> wider buckets -> fewer, bigger blocks.
 LSH_WIDTH_PERCENTILE = 20.0
@@ -31,9 +35,17 @@ LSH_WIDTH_PERCENTILE = 20.0
 # Shorter -> the past fades faster -> more pruning, fewer surviving clusters.
 HALF_LIFE_FRACTION = 0.25
 
-# How many points classical MDS embeds exactly before extending to the rest.
-# Higher -> more faithful projection, but the cost grows with the square of this.
-MDS_LANDMARKS = 1500
+# Jaccard MDS (tours, GP trees) fits every cluster up to MDS_FULL_FIT, and MDS_LANDMARKS of them above it.
+MDS_FULL_FIT = 1024
+MDS_LANDMARKS = 512
+# Share of the landmarks a refit keeps from the last fit; the rest are chosen afresh to cover new regions.
+MDS_LANDMARK_KEEP = 0.85
+# Members compared when choosing a cluster's medoid; the cost grows with the square.
+MDS_MEDOID_SAMPLE = 64
+# SMACOF steps for a first fit, for a refit from the current map, and for placing a new cluster.
+MDS_FIRST_FIT_STEPS = 200
+MDS_REFIT_STEPS = 50
+MDS_PLACE_STEPS = 30
 
 # Streaming: usable rows buffered before the first calibration and layout fit. Too few and the
 # auto distances are noise; more delays the first live graph.
@@ -53,10 +65,6 @@ WEIGHT_TOLERANCE = 0.05
 
 # Allowed range of Config.detail.
 DETAIL_RANGE = (0.5, 2.0)
-
-# Projection per feature metric: PCA is linear and suits real vectors and bitstrings,
-# MDS suits tours and expression trees.
-LAYOUT_BY_METRIC = {"l2": "pca", "hamming": "pca", "jaccard": "mds"}
 
 
 class AttractorConfig(BaseModel):

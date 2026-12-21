@@ -6,7 +6,7 @@ import struct
 import pytest
 
 from archipelago.encoding import genome as genome_mod
-from archipelago.encoding.features import DECODE_ERRORS
+from archipelago.encoding.features import DECODE_ERRORS, Unusable
 from archipelago.errors import SchemaError
 from archipelago.records import EventLog, apply_event, count_migrants, parse_row, run_meta
 from archipelago.result import row_warnings
@@ -15,6 +15,8 @@ from archipelago.result import row_warnings
 def f64_block(values: list[float]) -> str:
     return base64.b64encode(struct.pack(f"<{len(values)}d", *values)).decode("ascii")
 
+
+START = {"type": "run_start", "run_id": "r", "algorithm": "de", "benchmark": "sphere", "datasets": {"maximising": False}}
 
 BASE = {
     "island_id": 0,
@@ -110,9 +112,12 @@ def test_bad_genome_types_raise_decode_errors(value: object, mode: str, encoding
         genome_mod.decode(value, mode, encoding)
 
 
-def test_malformed_rows_get_one_warning() -> None:
-    assert row_warnings(["a", "b"], 10) == ["2 of 10 evaluations have a malformed genome and are left out of the graph: a, b"]
-    assert row_warnings([], 10) == []
+def test_unusable_rows_get_one_warning_per_reason() -> None:
+    assert row_warnings(Unusable(malformed=["a", "b"], non_finite=["c"]), 10) == [
+        "2 of 10 evaluations have a malformed genome and are left out of the graph: a, b",
+        "1 of 10 evaluations have a fitness that isn't a finite number and are left out: c",
+    ]
+    assert row_warnings(Unusable(), 10) == []
 
 
 @pytest.mark.parametrize(
@@ -126,15 +131,14 @@ def test_malformed_rows_get_one_warning() -> None:
 )
 def test_migration_topology(migration: dict[str, object] | None, expected: str | None) -> None:
     log = EventLog()
-    apply_event(log, {"type": "run_start", "run_id": "r", "algorithm": "de", "benchmark": "sphere", "migration": migration})
+    apply_event(log, {**START, "migration": migration})
 
     assert run_meta(log).migration_topology == expected
 
 
 def test_run_meta_reads_the_budget_per_island_and_the_stagnation_rule_from_run_start() -> None:
     log = EventLog()
-    start = {"type": "run_start", "run_id": "r", "algorithm": "de", "benchmark": "sphere", "evaluation_budget_per_island": 500}
-    apply_event(log, {**start, "config": {"termination": {"stagnation_generations": 30}}})
+    apply_event(log, {**START, "evaluation_budget_per_island": 500, "config": {"termination": {"stagnation_generations": 30}}})
 
     assert (run_meta(log).budget_per_island, run_meta(log).stagnation_generations) == (500, 30)
 
@@ -152,7 +156,7 @@ def test_migrants_are_counted_per_route_and_timed_and_incomplete_events_skipped(
     assert log.arrivals == [(5, 0, 1, 2, 4)]
 
 
-def test_generation_summaries_keep_the_first_valid_summary_per_island_and_generation() -> None:
+def test_generation_summaries_keep_the_first_summary_per_island_and_generation_without_their_unreadable_fields() -> None:
     log = EventLog()
     for event in [
         {"type": "generation_end", "island_id": 1, "generation": 0, "best_fitness": 5.0, "mean_fitness": float("nan")},
@@ -163,7 +167,13 @@ def test_generation_summaries_keep_the_first_valid_summary_per_island_and_genera
     ]:
         apply_event(log, event)
     history = [summary for _, summary in sorted(log.generation_summaries.items())]
-    assert [(s.island_id, s.generation, s.best_fitness, s.mean_fitness) for s in history] == [(0, 2, 7.0, None), (1, 0, 5.0, None)]
+    assert [(s.island_id, s.generation, s.best_fitness, s.evaluations_total) for s in history] == [
+        (0, 2, 7.0, None),
+        (0, 3, None, None),
+        (1, 0, 5.0, None),
+    ]
+    assert log.ignored == {("generation_end", "evaluations_total"): 1}
+    assert log.skipped == {("generation_end", "island_id or generation"): 1}
 
 
 def test_island_ends_keep_the_first_valid_end_per_island() -> None:

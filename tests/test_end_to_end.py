@@ -4,11 +4,14 @@ import json
 from collections.abc import Iterator
 from typing import Any
 
+import numpy as np
 import pytest
-from conftest import SyntheticRun, apply_delta, assert_view_matches, make_run, new_view
+from conftest import SyntheticRun, apply_delta, assert_view_matches, make_run, new_view, scrubbed
 
 import archipelago.result
 from archipelago import Attractors, Attribution, ClusterStream, Config, Result, Unavailable, Update, cluster_run
+from archipelago.records import run_meta
+from archipelago.search.state import columns, to_graph
 
 STREAM_CONFIG = {"lsh": True, "birch": True, "denstream": True}
 
@@ -104,12 +107,6 @@ def streamed(run: SyntheticRun) -> dict[str, tuple[list[Update], Result]]:
     }
 
 
-def scrubbed(result: Result) -> dict[str, Any]:
-    dump = result.model_dump()
-    dump["search"]["pipeline"]["elapsed_seconds"] = 0.0
-    return dump
-
-
 def test_stream_result_is_independent_of_chunking_interleaving_and_redelivery(streamed: dict[str, tuple[list[Update], Result]]) -> None:
     (updates_a, a), (_updates_b, b) = streamed["a"], streamed["b"]
     assert any(u.status == "warming_up" for u in updates_a) and updates_a[-1].status == "live"
@@ -169,23 +166,21 @@ def test_batch_and_stream_compute_the_same_attractors_across_clustering_settings
         assert Result.model_validate_json(result.model_dump_json()).analyses.attractors == result.analyses.attractors
 
 
-def test_stream_uses_final_direction_and_releases_remaining_rows_for_attractors(monkeypatch: pytest.MonkeyPatch) -> None:
+def test_stream_releases_remaining_rows_for_attractors(monkeypatch: pytest.MonkeyPatch) -> None:
     monkeypatch.setattr("archipelago.stream.WARMUP_ROWS", 2)
     run = make_run(per_island=7, islands=2)
-    run.start[0].pop("datasets")
+    run.start[0]["datasets"] = {"maximising": True}
     for row in run.rows:
         row["fitness"] = (1, 1, 2, 2, 3, 3, 3)[row["eval_index"]]
-    directional_events = [{**event, "maximising": True} for event in run.end if event["type"] == "generation_end"]
     config = Config(birch=True, attractors={"min_stall_evaluations": 2})
 
     stream = ClusterStream(config)
     update = stream.cluster(run.rows, run.start)
     assert update.status == "live" and update.search.pipeline.counts.evaluations < len(run.rows)
-    stream.cluster([], directional_events)
     result = _attractors(stream.finish())
-    batch = _attractors(cluster_run(run.rows, [*run.start, *directional_events], config))
+    batch = _attractors(cluster_run(run.rows, run.start, config))
 
-    # Stalls at 1, then 2, then 3 are improvements only when maximising, the direction logged after warm-up.
+    # Stalls at 1, then 2, then 3 are improvements only when maximising.
     assert [(episode.incumbent_fitness, episode.gap_evaluations) for episode in result.episodes] == [(1, 2), (2, 2), (3, 2)] * 2
     assert result == batch
 
@@ -291,16 +286,107 @@ def test_batch_and_stream_give_the_same_island_ends(run: SyntheticRun, streamed:
         assert [island.end for island in result.islands] == batch
 
 
-def test_applying_all_updates_reproduces_the_final_graph(streamed: dict[str, tuple[list[Update], Result]]) -> None:
-    for updates, result in streamed.values():
+def test_applying_all_updates_reproduces_the_last_live_graph(run: SyntheticRun) -> None:
+    with pytest.MonkeyPatch.context() as patch:
+        patch.setattr("archipelago.stream.WARMUP_ROWS", 50)
+        stream = ClusterStream(STREAM_CONFIG)
         view = new_view()
-        for update in updates:
+        for rows, events in chunks(run, [2, 0, 1], size=13, redeliver=4):
+            update = stream.cluster(rows, events)
             if update.status == "live":
                 apply_delta(view, update.search.graph)
-        # Positions are not compared: finish() refits the layout on every row, which live updates
-        # cannot know about. Everything else is exact (percentile and weight within tolerance).
-        assert_view_matches(view, result.search.graph, skip=("x", "y", "z"))
-        assert all(-1.0 <= view.nodes[n][axis] <= 1.0 for n in view.nodes for axis in "xyz")
+    # The final Result is re-clustered from scratch, so the updates are checked against the stream's own live state.
+    budget = run_meta(stream._log).budget_per_island
+    assert budget is not None
+    live = to_graph(columns(stream._state, dict.fromkeys(stream._span, budget)))
+    assert_view_matches(view, live)
+
+
+ALL_STAGES = [
+    {"lsh": True},
+    {"birch": True},
+    {"denstream": True},
+    {"lsh": True, "birch": True},
+    {"lsh": True, "denstream": True},
+    {"birch": True, "denstream": True},
+    {"lsh": True, "birch": True, "denstream": True},
+]
+SETTINGS = [
+    *ALL_STAGES,
+    {"birch": True, "denstream": True, "detail": 0.5},
+    {"birch": True, "denstream": True, "detail": 2.0},
+    {"lsh": True, "birch": True, "denstream": True, "birch_threshold": 0.05, "denstream_epsilon": 0.2, "denstream_half_life": 20.0},
+]
+
+
+@pytest.mark.parametrize("settings", SETTINGS, ids=lambda settings: "-".join(f"{k}={v}" if v is not True else k for k, v in settings.items()))
+def test_stream_finish_gives_exactly_the_batch_result(run: SyntheticRun, settings: dict[str, Any]) -> None:
+    config = Config(**settings)
+    batch = scrubbed(cluster_run(run.rows, run.events, config))
+    for order, size, redeliver in (([0, 1, 2], 20, 0), ([2, 0, 1], 13, 4)):
+        _, result = stream_through(run, order, size, redeliver, config)
+        assert scrubbed(result) == batch
+
+
+def test_a_stream_that_never_warms_up_still_gives_the_batch_result() -> None:
+    short = make_run(per_island=10, islands=2)
+    updates, result = stream_through(short, [0, 1], size=4, redeliver=1)
+    assert all(update.status == "warming_up" for update in updates)
+    assert scrubbed(result) == scrubbed(cluster_run(short.rows, short.events, STREAM_CONFIG))
+
+
+# Without num_islands the stream can't tell an island is missing, so it releases island 0's records before island 1 starts.
+def test_a_late_island_without_num_islands_still_gives_the_batch_result() -> None:
+    late = make_run(per_island=100, islands=2)
+    run_start, island_0, island_1 = (dict(event) for event in late.start)
+    run_start.pop("num_islands")
+    rows = {island: [r for kind, r in late.records[island] if kind == "row"] for island in (0, 1)}
+    arrivals = {island: [r for kind, r in late.records[island] if kind == "event"] for island in (0, 1)}
+    with pytest.MonkeyPatch.context() as patch:
+        patch.setattr("archipelago.stream.WARMUP_ROWS", 20)
+        stream = ClusterStream(STREAM_CONFIG)
+        stream.cluster(rows[0], [run_start, island_0, *arrivals[0]])
+        stream.cluster(rows[1], [island_1, *arrivals[1], *late.end])
+        streamed = stream.finish()
+    batch = cluster_run(rows[0] + rows[1], [run_start, island_0, island_1, *arrivals[0], *arrivals[1], *late.end], STREAM_CONFIG)
+    assert scrubbed(streamed) == scrubbed(batch)
+
+
+# Without num_islands, rows that arrive before any island_start must wait for its bounds (or tour length) to be encoded.
+# Clock offsets of 0 keep the canonical order the same, so the final pass would otherwise reuse their features.
+@pytest.mark.parametrize("tour", [False, True], ids=["real vector", "tour"])
+def test_rows_that_arrive_before_the_first_island_start_wait_for_it(tour: bool) -> None:
+    early = make_run(per_island=15, islands=2)
+    run_start, *island_starts = early.start
+    run_start.pop("num_islands")
+    for event in [*island_starts, *early.events]:
+        if event["type"] == "island_start":
+            event["clock_offset_ns"] = 0
+            if tour:
+                event.update(genome_encoding="permutation", benchmark_params={"num_cities": 8})
+        elif event["type"] == "migration_arrive":
+            event["t_wall"] -= 1000.0 * event["island_id"]
+    rng = np.random.default_rng(3)
+    for row in early.rows:
+        row["t_wall"] -= 1000.0 * row["island_id"]
+        if tour:
+            genome = rng.permutation(8).tolist()
+            row.update(genome_encoding="permutation", genome_repr=genome, genome_hash=str(genome))
+    arrivals = [event for event in early.events if event["type"] == "migration_arrive"]
+    config = Config(birch=True, birch_threshold=0.12)
+    with pytest.MonkeyPatch.context() as patch:
+        patch.setattr("archipelago.stream.WARMUP_ROWS", 10)
+        stream = ClusterStream(config)
+        stream.cluster(early.rows, [run_start])
+        stream.cluster([], [*island_starts, *arrivals, *early.end])
+        streamed = stream.finish()
+    assert scrubbed(streamed) == scrubbed(cluster_run(early.rows, [run_start, *island_starts, *arrivals, *early.end], config))
+
+
+def test_cluster_run_does_not_depend_on_the_order_the_logs_arrive_in(run: SyntheticRun) -> None:
+    rows = run.rows[::-1]
+    events = [*run.start, *run.end, *(e for e in run.events[::-1] if e["type"] == "migration_arrive")]
+    assert scrubbed(cluster_run(rows, events, STREAM_CONFIG)) == scrubbed(cluster_run(run.rows, run.events, STREAM_CONFIG))
 
 
 def test_batch_and_stream_pick_the_same_bests_and_convergence(run: SyntheticRun, streamed: dict[str, tuple[list[Update], Result]]) -> None:

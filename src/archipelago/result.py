@@ -9,6 +9,7 @@ import numpy as np
 from .analyses import run_analyses
 from .analyses.optima import known_optimum
 from .config import Config
+from .encoding.features import Unusable
 from .models import (
     Counts,
     Deliveries,
@@ -46,12 +47,52 @@ def clean_values(values: Mapping[str, Any]) -> dict[str, Any]:
     return {key: _clean(value) for key, value in values.items()}
 
 
-def row_warnings(malformed: list[str], total: int) -> list[str]:
-    if not malformed:
-        return []
-    named = ", ".join(malformed[:WARNING_ID_LIMIT])
-    more = ", ..." if len(malformed) > WARNING_ID_LIMIT else ""
-    return [f"{len(malformed)} of {total} evaluations have a malformed genome and are left out of the graph: {named}{more}"]
+def _named(items: Sequence[str]) -> str:
+    more = ", ..." if len(items) > WARNING_ID_LIMIT else ""
+    return ", ".join(items[:WARNING_ID_LIMIT]) + more
+
+
+def row_warnings(unusable: Unusable, total: int) -> list[str]:
+    warnings = []
+    if unusable.malformed:
+        named = _named(unusable.malformed)
+        warnings.append(f"{len(unusable.malformed)} of {total} evaluations have a malformed genome and are left out of the graph: {named}")
+    if unusable.non_finite:
+        named = _named(unusable.non_finite)
+        warnings.append(f"{len(unusable.non_finite)} of {total} evaluations have a fitness that isn't a finite number and are left out: {named}")
+    return warnings
+
+
+# Everything the logs got wrong without stopping the run.
+# islands is given only for the final result, where an island run_start announced but the logs never had gets a warning.
+def build_issues(
+    meta: RunMeta | None,
+    unusable: Unusable,
+    total: int,
+    conflicts: Sequence[tuple[int, int]],
+    islands: Sequence[int] | None = None,
+) -> Issues:
+    warnings = row_warnings(unusable, total) + list(meta.warnings if meta else ())
+    if conflicts:
+        named = _named([f"island {island} record {seq}" for island, seq in conflicts])
+        warnings.append(f"{len(conflicts)} records arrived twice with different contents; the first copy of each was kept: {named}")
+    if meta is not None and islands is not None and meta.num_islands is not None and meta.num_islands > len(islands):
+        warnings.append(f"run_start says the run has {meta.num_islands} islands, but the logs only have {len(islands)}.")
+    # Only the final result says what never arrived; while a run is live, an island_start may just not be here yet.
+    if meta is not None and islands is not None:
+        unstarted = sorted(set(islands) - set(meta.started_islands))
+        if not meta.started_islands:
+            warnings.append(
+                "The logs have no island_start events, so the genome encoding came from the rows and no benchmark_params (such as bounds) were used."
+            )
+        elif unstarted:
+            named = ", ".join(str(island) for island in unstarted)
+            warnings.append(
+                f"Island {named} has evaluations but no island_start event, so its clock offset was taken as 0."
+                if len(unstarted) == 1
+                else f"Islands {named} have evaluations but no island_start events, so their clock offsets were taken as 0."
+            )
+    return Issues(malformed_rows=len(unusable), warnings=warnings)
 
 
 def migration_routes(route_migrants: Mapping[tuple[int, int], int]) -> list[MigrationRoute]:
@@ -120,14 +161,14 @@ def _deliveries(arrivals: Sequence[tuple[int, int, int, int, int]]) -> Deliverie
 
 # What both modes share; they differ only in how they build the search graph.
 # evaluations are every row the run logged, not only the graph's usable ones.
-def run_info(meta: RunMeta, islands: Iterable[int], maximising: bool, best_island: int | None) -> RunInfo:
+def run_info(meta: RunMeta, islands: Iterable[int], best_island: int | None) -> RunInfo:
     return RunInfo(
         run_id=meta.run_id,
         algorithm=meta.algorithm,
         benchmark=meta.benchmark,
         migration_topology=meta.migration_topology,
         islands=sorted(set(islands) | set(meta.island_ends)),
-        maximising=maximising,
+        maximising=meta.maximising,
         budget_per_island=meta.budget_per_island,
         stagnation_generations=meta.stagnation_generations,
         known_optimum=known_optimum(meta),
@@ -151,7 +192,6 @@ def island_entries(meta: RunMeta, islands: Sequence[int], bests: Mapping[int, Is
 def build_result(
     meta: RunMeta,
     islands: Sequence[int],
-    maximising: bool,
     search: Search,
     bests: dict[int, IslandBest],
     best_island: int | None,
@@ -161,7 +201,9 @@ def build_result(
     config: Config,
     issues: Issues,
 ) -> Result:
-    run = run_info(meta, islands, maximising, best_island)
+    run = run_info(meta, islands, best_island)
+    # A row whose fitness isn't a finite number is left out everywhere, not only from the graph.
+    evaluations = [ev for ev in evaluations if math.isfinite(ev.fitness)]
     return Result(
         run=run,
         islands=island_entries(meta, run.islands, bests),

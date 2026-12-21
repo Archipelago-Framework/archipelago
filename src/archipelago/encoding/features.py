@@ -4,11 +4,13 @@ import re
 import struct
 from dataclasses import dataclass, field
 from enum import Enum
+from math import isfinite
 from typing import Any, Protocol
 
 import numpy as np
 
 from .. import kernels
+from ..errors import SchemaError
 from ..records import Evaluation, Run
 from . import genome as genome_mod
 from .hashing import feature_hash, hash_tokens
@@ -167,7 +169,10 @@ def build_adapter(encoding: str, benchmark_params: dict[str, Any], seed: int) ->
     if encoding == genome_mod.BITSTRING:
         return BitstringAdapter()
     if encoding == genome_mod.PERMUTATION:
-        return PermutationAdapter(int(benchmark_params.get("num_cities", benchmark_params.get("dimension", 0))), seed)
+        size = benchmark_params.get("num_cities", benchmark_params.get("dimension"))
+        if type(size) is not int or size < 2:
+            raise SchemaError("A permutation run needs its tour length: set num_cities in island_start's benchmark_params.")
+        return PermutationAdapter(size, seed)
     if encoding == genome_mod.EXPRESSION_TREE:
         return ExpressionTreeAdapter(seed)
     raise ValueError(f"no feature adapter for encoding: {encoding}")
@@ -225,8 +230,40 @@ def store_rows(store: FeatureStore, vectors: list[np.ndarray], ids: list[np.ndar
     store.count = size
 
 
-# Vectorise every evaluation. Returns the features and the individual ids of rows whose genome_repr was malformed.
-def build_features(run: Run, seed: int) -> tuple[FeatureSet, list[str]]:
+# Rows the graph leaves out, by individual id.
+# A genome is malformed when it can't be decoded or its length differs from the first usable genome's.
+@dataclass
+class Unusable:
+    malformed: list[str] = field(default_factory=list)
+    non_finite: list[str] = field(default_factory=list)
+
+    def __len__(self) -> int:
+        return len(self.malformed) + len(self.non_finite)
+
+
+# A row's features, or None after noting why the graph can't use it.
+def usable_encoding(
+    adapter: Adapter,
+    ev: Evaluation,
+    cache: dict[tuple[str, str], tuple[np.ndarray, np.ndarray | None]],
+    width: int | None,
+    unusable: Unusable,
+) -> tuple[np.ndarray, np.ndarray | None] | None:
+    if not isfinite(ev.fitness):
+        unusable.non_finite.append(ev.individual_id)
+        return None
+    try:
+        encoded = encode_once(adapter, ev, cache)
+    except DECODE_ERRORS:
+        encoded = None
+    if encoded is None or (width is not None and encoded[0].size != width):
+        unusable.malformed.append(ev.individual_id)
+        return None
+    return encoded
+
+
+# Vectorise every evaluation. Returns the features and the rows the graph can't use.
+def build_features(run: Run, seed: int) -> tuple[FeatureSet, Unusable]:
     encoding = run.meta.genome_encoding or ""
     adapter = build_adapter(encoding, run.meta.benchmark_params, seed)
 
@@ -237,8 +274,8 @@ def build_features(run: Run, seed: int) -> tuple[FeatureSet, list[str]]:
     times: list[float] = []
     islands: list[int] = []
     generations: list[int] = []
-    malformed: list[str] = []
-    width = 0
+    unusable = Unusable()
+    width: int | None = None
     cache: dict[tuple[str, str], tuple[np.ndarray, np.ndarray | None]] = {}
 
     for ev in run.evaluations:
@@ -246,23 +283,19 @@ def build_features(run: Run, seed: int) -> tuple[FeatureSet, list[str]]:
         times.append(run.corrected_time(ev))
         islands.append(ev.island_id)
         generations.append(ev.generation)
-        try:
-            encoded = encode_once(adapter, ev, cache)
-        except DECODE_ERRORS:
-            malformed.append(ev.individual_id)
-            encoded = None
+        encoded = usable_encoding(adapter, ev, cache, width, unusable)
         if encoded is None:
             vectors.append(None)
             sets.append(np.empty(0, dtype=np.uint64))
             mask.append(False)
             continue
         vector, ids = encoded
-        width = max(width, vector.size)
+        width = vector.size
         vectors.append(vector)
         sets.append(ids if ids is not None else np.empty(0, dtype=np.uint64))
         mask.append(True)
 
-    matrix = np.zeros((len(vectors), width), dtype=np.float64)
+    matrix = np.zeros((len(vectors), width or 0), dtype=np.float64)
     for i, vector in enumerate(vectors):
         if vector is not None:
             matrix[i, : vector.size] = vector
@@ -277,4 +310,4 @@ def build_features(run: Run, seed: int) -> tuple[FeatureSet, list[str]]:
         generations=np.asarray(generations, dtype=np.int64),
         sets=sets if adapter.metric is Metric.JACCARD else None,
     )
-    return features, malformed
+    return features, unusable

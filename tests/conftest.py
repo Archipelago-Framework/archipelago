@@ -10,7 +10,7 @@ import numpy as np
 from archipelago.analyses.attractors.episodes import detect_episodes
 from archipelago.analyses.attractors.locations import Representative, assign_locations, with_location
 from archipelago.config import DRIFT_TOLERANCE, WEIGHT_TOLERANCE, AttractorConfig
-from archipelago.models import AttractorEpisode, Graph, GraphDelta
+from archipelago.models import AttractorEpisode, Graph, GraphDelta, Result
 from archipelago.records import Evaluation, IslandEndEvent, RunMeta
 from archipelago.search.state import GraphState, add_rows
 
@@ -35,6 +35,13 @@ def add_spec(state: GraphState, rows: list[SpecRow], coords: np.ndarray | None =
         coords,
         None if arrival is None else np.array(arrival, dtype=bool),
     )
+
+
+# A Result without its clustering time, the one field two runs of the same logs may differ in.
+def scrubbed(result: Result) -> dict[str, Any]:
+    dump = result.model_dump()
+    dump["search"]["pipeline"]["elapsed_seconds"] = 0.0
+    return dump
 
 
 # A minimal viewer: holds what the deltas have told it, in the order GraphDelta documents.
@@ -114,14 +121,13 @@ EXACT_NODE_FIELDS = (
 
 # The viewer must equal the exact graph on every exact field; the percentile and weight may lag
 # by the tolerances the module promises.
-def assert_view_matches(view: View, graph: Graph, skip: tuple[str, ...] = ()) -> None:
+def assert_view_matches(view: View, graph: Graph) -> None:
     nodes = graph.nodes
     assert sorted(view.nodes) == nodes.id
     for position, node in enumerate(nodes.id):
         seen = view.nodes[node]
         for name in EXACT_NODE_FIELDS:
-            if name not in skip:
-                assert seen[name] == getattr(nodes, name)[position], (node, name)
+            assert seen[name] == getattr(nodes, name)[position], (node, name)
         assert abs(seen["fitness_percentile"] - nodes.fitness_percentile[position]) <= DRIFT_TOLERANCE, node
         if nodes.weight is not None:
             assert abs(seen["weight"] - nodes.weight[position]) <= WEIGHT_TOLERANCE * abs(seen["weight"]) + 1e-15, node
@@ -291,7 +297,6 @@ def attractor_metadata(*sizes: int, maximising: bool = False) -> RunMeta:
             island: IslandEndEvent(island_id=island, termination_reason="max_evaluations", generations_completed=0, evaluations_total=size)
             for island, size in enumerate(sizes)
         },
-        objective_direction_recorded=True,
     )
 
 

@@ -1,14 +1,14 @@
 from __future__ import annotations
 
-from collections.abc import Callable, Mapping, Sequence
+from collections import Counter
+from collections.abc import Callable, Mapping
 from dataclasses import dataclass, field
 from math import isfinite
 from typing import Any, NamedTuple
 
 from pydantic import BaseModel, ValidationError
 
-from .encoding import genome as genome_mod
-from .errors import SchemaError, UnsupportedEncoding
+from .errors import SchemaError
 
 
 class Evaluation(NamedTuple):
@@ -97,7 +97,13 @@ class RunMeta:
     generation_summaries: dict[tuple[int, int], GenerationEndEvent] = field(default_factory=dict)
     island_ends: dict[int, IslandEndEvent] = field(default_factory=dict)
     stagnation_generations: int | None = None
-    objective_direction_recorded: bool = False
+    num_islands: int | None = None
+    evaluation_budget: int | None = None
+    # migration_arrive events placed in their island's records, and those left out because they couldn't be.
+    arrival_events: int = 0
+    skipped_arrivals: int = 0
+    # What the events got wrong without it stopping the run, one sentence each.
+    warnings: tuple[str, ...] = ()
     # The first island_start's algorithm_params per island.
     island_algorithm_params: dict[int, dict[str, Any]] = field(default_factory=dict)
     problem: dict[str, Any] = field(default_factory=dict)
@@ -114,6 +120,7 @@ class Run:
     meta: RunMeta
     evaluations: list[Evaluation]
     islands: list[int]
+    conflicts: tuple[tuple[int, int], ...] = ()
 
     def corrected_time(self, ev: Evaluation) -> float:
         return ev.t_wall + self.meta.clock_offsets.get(ev.island_id, 0.0)
@@ -142,6 +149,13 @@ def _float(value: Any) -> float:
     return float(value)
 
 
+def _finite_float(value: Any) -> float:
+    number = _float(value)
+    if not isfinite(number):
+        raise ValueError(value)
+    return number
+
+
 def _str(value: Any) -> str:
     if not isinstance(value, str):
         raise TypeError(value)
@@ -161,7 +175,9 @@ def _genome_repr(value: Any) -> str | list[Any] | dict[str, Any]:
     return value
 
 
-def parse_row(row: Mapping[str, Any], index: int) -> Evaluation:
+def parse_row(row: object, index: int) -> Evaluation:
+    if not isinstance(row, Mapping):
+        raise SchemaError(f"Evaluation row {index} isn't a JSON object.")
     operator = row.get("operator")
     origin_island, origin_id = row.get("origin_island"), row.get("origin_individual_id")
     return Evaluation(
@@ -169,7 +185,7 @@ def parse_row(row: Mapping[str, Any], index: int) -> Evaluation:
         eval_index=_field(row, index, "eval_index", _int),
         generation=_field(row, index, "generation", _int),
         seq=_field(row, index, "seq", _int),
-        t_wall=_field(row, index, "t_wall", _float),
+        t_wall=_field(row, index, "t_wall", _finite_float),
         individual_id=_field(row, index, "individual_id", _str),
         parent_ids=_field(row, index, "parent_ids", _parents),
         fitness=_field(row, index, "fitness", _float),
@@ -184,12 +200,12 @@ def parse_row(row: Mapping[str, Any], index: int) -> Evaluation:
     )
 
 
-def parse_evaluations(rows: Sequence[Mapping[str, Any]]) -> list[Evaluation]:
-    return [parse_row(row, i) for i, row in enumerate(rows)]
+def optional_count(value: Any) -> int | None:
+    return value if type(value) is int and value >= 0 else None
 
 
-def _optional_int(value: Any) -> int | None:
-    return None if value is None else int(value)
+def _number(value: Any) -> bool:
+    return type(value) in (int, float) and isfinite(value)
 
 
 def _require(event: Mapping[str, Any], key: str) -> Any:
@@ -199,8 +215,20 @@ def _require(event: Mapping[str, Any], key: str) -> Any:
     return value
 
 
-# What the events have said so far. Batch folds every event at once; streaming folds them as
-# they arrive (migration_arrive events go through the stream's ordering instead).
+def _island(event: Mapping[str, Any]) -> int:
+    island = _require(event, "island_id")
+    if type(island) is not int:
+        raise SchemaError(f"A {event.get('type')} event has an unreadable value for 'island_id': {island!r}.")
+    return island
+
+
+def _ids(event: Mapping[str, Any], key: str) -> list[Any]:
+    value = event.get(key)
+    return value if isinstance(value, list) else []
+
+
+# What the events have said so far, folded in as they arrive.
+# migration_arrive events go through the canonical ordering instead (see ordering.ingest).
 @dataclass
 class EventLog:
     start: Mapping[str, Any] | None = None
@@ -208,7 +236,8 @@ class EventLog:
     clock_offsets: dict[int, float] = field(default_factory=dict)
     started_islands: list[int] = field(default_factory=list)
     ended_islands: set[int] = field(default_factory=set)
-    maximising: bool | None = None
+    # Every maximising a generation_end carried; each must agree with run_start's.
+    summary_directions: set[bool] = field(default_factory=set)
     migrations: list[tuple[str, str]] = field(default_factory=list)
     migration_ids: dict[str, str] = field(default_factory=dict)
     generation_leaders: dict[tuple[int, int], tuple[str, float]] = field(default_factory=dict)
@@ -218,12 +247,60 @@ class EventLog:
     generation_summaries: dict[tuple[int, int], GenerationEndEvent] = field(default_factory=dict)
     island_ends: dict[int, IslandEndEvent] = field(default_factory=dict)
     island_algorithm_params: dict[int, dict[str, Any]] = field(default_factory=dict)
+    # migration_arrive events placed in their island's records.
+    arrival_events: int = 0
+    # (event type, field): how many events had that optional field unreadable, so it was ignored.
+    ignored: Counter[tuple[str, str]] = field(default_factory=Counter)
+    # (event type, field): how many events were skipped because that field was missing or unreadable.
+    skipped: Counter[tuple[str, str]] = field(default_factory=Counter)
+
+
+# What has already arrived, so a redelivered record counts once in both modes.
+@dataclass
+class Seen:
+    rows: dict[tuple[int, int], Evaluation] = field(default_factory=dict)
+    events: set[tuple[Any, ...]] = field(default_factory=set)
+    # (island, seq) of repeated rows whose contents differ from the first copy.
+    conflicts: list[tuple[int, int]] = field(default_factory=list)
+
+
+# False if this event was delivered before; only an event with a seq can be recognised, so the rest are all kept.
+# That is safe because every event type except migration_arrive keeps its first copy.
+def first_event(seen: Seen, event: object) -> bool:
+    if not isinstance(event, Mapping):
+        raise SchemaError(f"Every event must be a JSON object, but one is {type(event).__name__}.")
+    if event.get("seq") is None:
+        return True
+    key = (event.get("emitter"), event.get("island_id"), event.get("seq"), event.get("type"))
+    if key in seen.events:
+        return False
+    seen.events.add(key)
+    return True
+
+
+def first_row(seen: Seen, ev: Evaluation) -> bool:
+    key = (ev.island_id, ev.seq)
+    first = seen.rows.get(key)
+    if first is None:
+        seen.rows[key] = ev
+        return True
+    if first != ev:
+        seen.conflicts.append(key)
+    return False
+
+
+# Where a migration_arrive event sits in its island's records; None, counted as skipped, when it can't be placed.
+def arrival_position(log: EventLog, event: Mapping[str, Any]) -> tuple[int, int, float] | None:
+    seq, island, t_wall = event.get("seq"), event.get("island_id"), event.get("t_wall")
+    if type(seq) is int and type(island) is int and _number(t_wall):
+        log.arrival_events += 1
+        return seq, island, float(t_wall)
+    log.skipped["migration_arrive", "seq, island_id or t_wall"] += 1
+    return None
 
 
 def migration_pairs(event: Mapping[str, Any]) -> list[tuple[str, str]]:
-    origins = event.get("origin_individual_ids") or ()
-    arrived = event.get("arrived_individual_ids") or ()
-    return [(str(o), str(a)) for o, a in zip(origins, arrived)]
+    return [(str(o), str(a)) for o, a in zip(_ids(event, "origin_individual_ids"), _ids(event, "arrived_individual_ids"))]
 
 
 # Adds a migration_arrive event's migrants to its route, and records when they arrived
@@ -233,7 +310,7 @@ def count_migrants(log: EventLog, event: Mapping[str, Any]) -> None:
         for _, arrived in migration_pairs(event):
             log.migration_ids[arrived] = transfer
     source, destination = event.get("source_island"), event.get("dest_island")
-    arrivals = event.get("arrived_individual_ids") or ()
+    arrivals = _ids(event, "arrived_individual_ids")
     migrants = len(arrivals)
     generation = event.get("dest_generation")
     if (
@@ -248,24 +325,41 @@ def count_migrants(log: EventLog, event: Mapping[str, Any]) -> None:
         for arrival in arrivals:
             if isinstance(arrival, str):
                 log.migration_checkpoints.setdefault(arrival, checkpoint)
-    if isinstance(source, int) and isinstance(destination, int) and migrants:
+    if type(source) is int and type(destination) is int and migrants:
         log.route_migrants[(source, destination)] = log.route_migrants.get((source, destination), 0) + migrants
         generation, sent = event.get("dest_generation"), event.get("source_generation")
         if type(generation) is int and type(sent) is int:
             log.arrivals.append((generation, source, destination, migrants, sent))
 
 
-# Keeps the first summary per island and generation, with only GenerationEndEvent's fields and non-finite values as None.
-# A summary without a valid island and generation, or one that doesn't fit GenerationEndEvent, is skipped.
+# The event's fields as the model, with non-finite numbers as None and unreadable optional fields left out and counted.
+# None, counted as skipped, when a required field is missing or unreadable.
+def _validated[M: BaseModel](log: EventLog, kind: str, model: type[M], event: Mapping[str, Any]) -> M | None:
+    fields = {key: event[key] for key in model.model_fields if key in event}
+    fields = {key: None if isinstance(value, float) and not isfinite(value) else value for key, value in fields.items()}
+    try:
+        return model.model_validate(fields)
+    except ValidationError as error:
+        bad = {str(issue["loc"][0]) for issue in error.errors() if issue["loc"]}
+    required = sorted(bad & {name for name, info in model.model_fields.items() if info.is_required()})
+    if required:
+        log.skipped[kind, required[0]] += 1
+        return None
+    for key in bad:
+        log.ignored[kind, key] += 1
+    return model.model_validate({key: value for key, value in fields.items() if key not in bad})
+
+
+# Keeps the first summary per island and generation, with only GenerationEndEvent's fields.
 def record_generation(log: EventLog, event: Mapping[str, Any]) -> None:
     island, generation = event.get("island_id"), event.get("generation")
-    if type(island) is not int or type(generation) is not int or generation < 0 or (island, generation) in log.generation_summaries:
+    if type(island) is not int or type(generation) is not int or generation < 0:
+        log.skipped["generation_end", "island_id or generation"] += 1
         return
-    fields = {key: event[key] for key in GenerationEndEvent.model_fields if key in event}
-    finite = {key: None if isinstance(value, float) and not isfinite(value) else value for key, value in fields.items()}
-    try:
-        summary = GenerationEndEvent.model_validate(finite)
-    except ValidationError:
+    if (island, generation) in log.generation_summaries:
+        return
+    summary = _validated(log, "generation_end", GenerationEndEvent, event)
+    if summary is None:
         return
     log.generation_summaries[(island, generation)] = summary
     best = event.get("best_individual_id")
@@ -273,23 +367,12 @@ def record_generation(log: EventLog, event: Mapping[str, Any]) -> None:
         log.generation_leaders[(island, generation)] = best, summary.best_fitness
 
 
-# Keeps the first island_end per island, with only IslandEndEvent's fields.
-def record_island_end(log: EventLog, event: Mapping[str, Any]) -> None:
-    island = event.get("island_id")
-    if type(island) is not int or island in log.island_ends:
-        return
-    try:
-        log.island_ends[island] = IslandEndEvent(**{key: event[key] for key in IslandEndEvent.model_fields if key in event})
-    except ValidationError:
-        return
-
-
 def apply_event(log: EventLog, event: Mapping[str, Any]) -> None:
     kind = event.get("type")
     if kind == "run_start" and log.start is None:
         log.start = event
     elif kind == "island_start":
-        island_id = int(_require(event, "island_id"))
+        island_id = _island(event)
         log.started_islands.append(island_id)
         if log.first_island is None:
             log.first_island = event
@@ -297,37 +380,98 @@ def apply_event(log: EventLog, event: Mapping[str, Any]) -> None:
         if isinstance(params, Mapping):
             log.island_algorithm_params.setdefault(island_id, dict(params))
         offset = event.get("clock_offset_ns")
-        if offset is not None:
+        if _number(offset):
             log.clock_offsets[island_id] = offset / 1e9
+        elif offset is not None:
+            log.ignored["island_start", "clock_offset_ns"] += 1
     elif kind == "island_end":
-        log.ended_islands.add(int(_require(event, "island_id")))
-        record_island_end(log, event)
+        island_id = _island(event)
+        log.ended_islands.add(island_id)
+        if island_id not in log.island_ends:
+            end = _validated(log, "island_end", IslandEndEvent, event)
+            if end is not None:
+                log.island_ends[island_id] = end
     elif kind == "generation_end":
-        if log.maximising is None:
-            log.maximising = event.get("maximising")
+        direction = event.get("maximising")
+        if isinstance(direction, bool):
+            log.summary_directions.add(direction)
+        elif direction is not None:
+            log.ignored["generation_end", "maximising"] += 1
         record_generation(log, event)
-    elif kind == "migration_arrive":
-        log.migrations.extend(migration_pairs(event))
-        count_migrants(log, event)
+
+
+def _event_warnings(log: EventLog) -> list[str]:
+    def events(count: int, kind: str) -> str:
+        return f"{count} {kind} event{'' if count == 1 else 's'}"
+
+    ignored = [f"{events(count, kind)} had an unreadable {name}, which was ignored." for (kind, name), count in sorted(log.ignored.items())]
+    skipped = [
+        f"{events(count, kind)} had a missing or unreadable {name} and {'was' if count == 1 else 'were'} skipped."
+        for (kind, name), count in sorted(log.skipped.items())
+    ]
+    return ignored + skipped
+
+
+def _json(value: bool) -> str:
+    return "true" if value else "false"
 
 
 def run_meta(log: EventLog) -> RunMeta:
     start = log.start
     if start is None:
         raise SchemaError("The logs have no run_start event.")
-    datasets = start.get("datasets") or {}
-    migration = start.get("migration") or {}
+    warnings: list[str] = []
+
+    def section(parent: Mapping[str, Any], key: str, name: str) -> Mapping[str, Any]:
+        value = parent.get(key)
+        if value is None or isinstance(value, Mapping):
+            return value or {}
+        warnings.append(f"{name} isn't an object, so it was ignored.")
+        return {}
+
+    def count(parent: Mapping[str, Any], key: str, name: str) -> int | None:
+        value = parent.get(key)
+        number = optional_count(value)
+        if value is not None and number is None:
+            warnings.append(f"{name} isn't a whole number, so it was ignored.")
+        return number
+
+    datasets = section(start, "datasets", "run_start's datasets")
+    maximising = datasets.get("maximising")
+    if maximising is None:
+        raise SchemaError(
+            "The logs don't say whether the objective is minimised or maximised: run_start needs datasets.maximising, set to true or false."
+        )
+    if not isinstance(maximising, bool):
+        raise SchemaError(f"run_start's datasets.maximising must be true or false, not {maximising!r}.")
+    if log.summary_directions - {maximising}:
+        raise SchemaError(f"A generation_end event says maximising is {_json(not maximising)}, but run_start says {_json(maximising)}.")
+    migration = section(start, "migration", "run_start's migration")
+    termination = section(section(start, "config", "run_start's config"), "termination", "run_start's config.termination")
+    topology = migration.get("topology")
+    if topology is not None and not isinstance(topology, str):
+        warnings.append("run_start's migration.topology isn't text, so it was ignored.")
+        topology = None
+    benchmark_params = dict(section(log.first_island or {}, "benchmark_params", "island_start's benchmark_params"))
+    for bound in ("lower", "upper"):
+        value = benchmark_params.get(bound)
+        if value is not None and not (_number(value) or (isinstance(value, list) and value and all(_number(v) for v in value))):
+            del benchmark_params[bound]
+            warnings.append(f"island_start's benchmark_params.{bound} isn't a number or a list of numbers, so it was ignored.")
+    if start.get("num_islands") is None:
+        warnings.append(
+            "run_start has no num_islands, so a streamed run's live graph couldn't wait for every island to start; the final result isn't affected."
+        )
     problem = datasets.get("problem")
-    maximising = log.maximising if log.maximising is not None else datasets.get("maximising")
     return RunMeta(
         run_id=str(_require(start, "run_id")),
         algorithm=str(_require(start, "algorithm")),
         benchmark=str(_require(start, "benchmark")),
-        migration_topology=migration.get("topology") if migration.get("enabled", True) else None,
-        maximising=bool(maximising),
-        budget_per_island=_optional_int(start.get("evaluation_budget_per_island")),
+        migration_topology=topology if migration.get("enabled", True) else None,
+        maximising=maximising,
+        budget_per_island=count(start, "evaluation_budget_per_island", "run_start's evaluation_budget_per_island"),
         genome_encoding=log.first_island.get("genome_encoding") if log.first_island else None,
-        benchmark_params=dict((log.first_island or {}).get("benchmark_params") or {}),
+        benchmark_params=benchmark_params,
         problem=problem if isinstance(problem, dict) else {},
         known_optimum=datasets.get("known_optimum"),
         migration_ids=dict(log.migration_ids),
@@ -342,33 +486,11 @@ def run_meta(log: EventLog) -> RunMeta:
         arrivals=tuple(log.arrivals),
         generation_summaries=dict(log.generation_summaries),
         island_ends=dict(log.island_ends),
-        stagnation_generations=_optional_int(((start.get("config") or {}).get("termination") or {}).get("stagnation_generations")),
-        objective_direction_recorded=isinstance(maximising, bool),
+        stagnation_generations=count(termination, "stagnation_generations", "run_start's config.termination.stagnation_generations"),
+        num_islands=count(start, "num_islands", "run_start's num_islands"),
+        evaluation_budget=count(start, "evaluation_budget", "run_start's evaluation_budget"),
+        arrival_events=log.arrival_events,
+        skipped_arrivals=log.skipped["migration_arrive", "seq, island_id or t_wall"],
+        warnings=tuple(warnings + _event_warnings(log)),
         island_algorithm_params=dict(log.island_algorithm_params),
     )
-
-
-def parse_events(events: Sequence[Mapping[str, Any]]) -> RunMeta:
-    log = EventLog()
-    for event in events:
-        apply_event(log, event)
-    return run_meta(log)
-
-
-def parse_run(rows: Sequence[Mapping[str, Any]], events: Sequence[Mapping[str, Any]]) -> Run:
-    meta = parse_events(events)
-    evaluations = parse_evaluations(rows)
-
-    # With no island_start events the encoding falls back to the first row's.
-    encoding = meta.genome_encoding
-    if encoding is None and evaluations:
-        encoding = evaluations[0].genome_encoding
-        meta = RunMeta(**{**meta.__dict__, "genome_encoding": encoding})
-    if encoding is not None and encoding not in genome_mod.ENCODINGS:
-        raise UnsupportedEncoding(f"The genome encoding {encoding!r} isn't supported.")
-    for i, ev in enumerate(evaluations):
-        if ev.genome_encoding != encoding:
-            raise SchemaError(f"Evaluation row {i} uses the genome encoding {ev.genome_encoding!r}, but the run uses {encoding!r}.")
-
-    islands = sorted(set(meta.started_islands) | {ev.island_id for ev in evaluations})
-    return Run(meta=meta, evaluations=evaluations, islands=islands)

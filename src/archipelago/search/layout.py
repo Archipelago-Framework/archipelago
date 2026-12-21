@@ -1,37 +1,30 @@
 from __future__ import annotations
 
-from collections.abc import Callable
-from dataclasses import dataclass
-from typing import Literal
+from collections.abc import Callable, Mapping, Sequence
+from dataclasses import dataclass, field
+from typing import Any
 
 import numpy as np
-from scipy.linalg import eigh, orthogonal_procrustes
-from scipy.sparse import csr_matrix
-from scipy.spatial.distance import cdist
 from sklearn.decomposition import PCA
 from threadpoolctl import threadpool_limits
 
-from ..config import LAYOUT_BY_METRIC, MDS_LANDMARKS
-from ..encoding.features import FeatureSet, FeatureStore, Metric
+from ..encoding.features import Metric
 from ..encoding.genome import PERMUTATION
-from ..models import JaccardMDS, LayoutInfo
+from ..models import JaccardLayout, NoLayout, PcaLayout
 from ..records import RunMeta
+from . import mds
 from .state import GraphState
 
 COMPONENTS = 3
-# The tour layout stores several dense pairwise matrices.
-JACCARD_MAX_NODES = 1000
-SMACOF_STEPS = 60
 
 
-# A fitted projection that can place rows it wasn't fitted on: raw components, then the
-# min-max scaling of the rows it was fitted on.
+# A fitted projection that can place rows it wasn't fitted on.
+# raw gives the components, which centre and factor scale as the fitted rows were.
 @dataclass(frozen=True)
 class Projection:
-    method: str
     raw: Callable[[np.ndarray], np.ndarray]
-    low: np.ndarray
-    span: np.ndarray
+    centre: np.ndarray
+    factor: float
     variance_kept_2d: float
     variance_kept_3d: float
 
@@ -44,174 +37,156 @@ def _pad(matrix: np.ndarray) -> np.ndarray:
     return padded
 
 
-def _scale(coords: np.ndarray, low: np.ndarray, span: np.ndarray) -> np.ndarray:
-    safe = np.where(span > 0, span, 1.0)
-    return np.where(span > 0, (coords - low) / safe * 2.0 - 1.0, 0.0)
+# The centre and the one factor for every axis that make the widest axis span -1..1, so the map keeps its proportions.
+# The factor is 0 when every point is in the same place.
+def uniform_scale(points: np.ndarray) -> tuple[np.ndarray, float]:
+    low, high = points.min(axis=0), points.max(axis=0)
+    widest = float((high - low).max())
+    return (low + high) / 2, 2.0 / widest if widest > 0 else 0.0
 
 
-def _pca(matrix: np.ndarray, seed: int) -> tuple[Callable[[np.ndarray], np.ndarray], list[float]]:
+# PCA on the feature vectors, with the scaled coordinates. None when there is nothing to fit.
+def fit(matrix: np.ndarray, seed: int) -> tuple[Projection | None, np.ndarray]:
+    if matrix.shape[0] < 2 or matrix.shape[1] == 0:
+        return None, np.zeros((matrix.shape[0], COMPONENTS))
+
     components = min(COMPONENTS, matrix.shape[0], matrix.shape[1])
     model = PCA(n_components=components, random_state=seed).fit(matrix)
-    return lambda rows: _pad(model.transform(rows)), [float(v) for v in model.explained_variance_ratio_]
-
-
-# Landmark (classical) MDS: embed a random sample exactly, then place every row relative to it.
-# On Euclidean feature distances, classical MDS of the landmarks is PCA of the landmarks
-# (Gower), so it is solved with an SVD of the centred landmarks: the same embedding (up to axis
-# sign) and eigenvalue ratios, without the landmarks x landmarks eigenproblem, and placing a
-# row is a projection instead of distances to every landmark.
-def _mds(matrix: np.ndarray, seed: int) -> tuple[Callable[[np.ndarray], np.ndarray], list[float]]:
-    rng = np.random.default_rng(seed)
-    take = min(MDS_LANDMARKS, matrix.shape[0])
-    index = rng.choice(matrix.shape[0], size=take, replace=False) if take < matrix.shape[0] else np.arange(take)
-    anchors = matrix[index]
-    mean = anchors.mean(axis=0)
-    _, singular, rotation = np.linalg.svd(anchors - mean, full_matrices=False)
-    values = singular**2
-    total = float(values.sum())
-    variance = [float(v / total) for v in values[:COMPONENTS]] if total > 0 else []
-    basis = rotation[:COMPONENTS].T
+    variance = [float(v) for v in model.explained_variance_ratio_]
 
     def raw(rows: np.ndarray) -> np.ndarray:
-        return _pad((rows - mean) @ basis)
+        return _pad(model.transform(rows))
 
-    return raw, variance
-
-
-# Fit a projection and return it with the scaled coordinates. The metric supplies the default method.
-def fit(matrix: np.ndarray, metric: Metric, seed: int, *, method: Literal["pca", "mds"] | None = None) -> tuple[Projection, np.ndarray]:
-    if matrix.shape[0] < 2 or matrix.shape[1] == 0:
-        zeros = np.zeros(COMPONENTS)
-        projection = Projection("none", lambda rows: np.zeros((rows.shape[0], COMPONENTS)), zeros, zeros, 0.0, 0.0)
-        return projection, np.zeros((matrix.shape[0], COMPONENTS))
-
-    method = method if method is not None else LAYOUT_BY_METRIC[metric.value]
-    raw, variance = _mds(matrix, seed) if method == "mds" else _pca(matrix, seed)
     coords = raw(matrix)
-    low = coords.min(axis=0)
-    span = coords.max(axis=0) - low
+    centre, factor = uniform_scale(coords)
     projection = Projection(
-        method=method,
         raw=raw,
-        low=low,
-        span=span,
+        centre=centre,
+        factor=factor,
         variance_kept_2d=round(sum(variance[:2]), 6),
         variance_kept_3d=round(sum(variance[:3]), 6),
     )
-    return projection, _scale(coords, low, span)
+    return projection, (coords - centre) * factor
 
 
 # Place rows the projection wasn't fitted on; they can fall outside the fitted range, so clip.
-def transform(projection: Projection, matrix: np.ndarray) -> np.ndarray:
-    if matrix.shape[0] == 0:
-        return np.zeros((0, COMPONENTS))
-    return np.clip(_scale(projection.raw(matrix), projection.low, projection.span), -1.0, 1.0)
+def transform(projection: Projection | None, matrix: np.ndarray) -> np.ndarray:
+    if projection is None or matrix.shape[0] == 0:
+        return np.zeros((matrix.shape[0], COMPONENTS))
+    return np.clip((projection.raw(matrix) - projection.centre) * projection.factor, -1.0, 1.0)
 
 
-# None when no projection was ever fitted (no usable rows).
-def layout_info(projection: Projection | None, jaccard_mds: JaccardMDS | None = None) -> LayoutInfo:
+def layout_info(projection: Projection | None) -> PcaLayout | NoLayout:
     if projection is None:
-        return LayoutInfo(method="none", variance_kept_2d=0.0, variance_kept_3d=0.0)
-    return LayoutInfo(
-        method=projection.method,
-        variance_kept_2d=projection.variance_kept_2d,
-        variance_kept_3d=projection.variance_kept_3d,
-        jaccard_mds=jaccard_mds,
-    )
+        return NoLayout(method="none")
+    return PcaLayout(method="pca", variance_kept_2d=projection.variance_kept_2d, variance_kept_3d=projection.variance_kept_3d)
 
 
-def _representatives(state: GraphState, ids: list[int], matrix: np.ndarray, usable: np.ndarray | None = None) -> list[int]:
-    """Nearest visit to each visible node's centroid, breaking ties in processing order."""
-    order = np.argsort(state.row_node[: state.rows], kind="stable")
-    # In batch mode, map graph rows back to the source features before gathering each cluster.
-    if usable is not None:
-        order = usable[order]
-    offsets = np.r_[0, state.visits[: state.nodes].cumsum()]
-    chosen = []
-    for node in ids:
-        rows = order[offsets[node] : offsets[node + 1]]
-        vectors = matrix[rows]
-        squared = np.square(vectors - vectors.mean(axis=0)).sum(axis=1)
-        chosen.append(int(rows[squared.argmin()]))
-    return chosen
+# Tours are compared as undirected edge sets, so a run whose distance matrix isn't symmetric keeps PCA.
+def directed(problem: Mapping[str, Any]) -> bool:
+    if "distances" not in problem:
+        return False
+    try:
+        costs = np.asarray(problem["distances"], dtype=float)
+    except (TypeError, ValueError, OverflowError):
+        return False
+    square = costs.ndim == 2 and costs.shape[0] == costs.shape[1] and np.isfinite(costs).all()
+    return square and not np.array_equal(costs, costs.T)
 
 
-def _jaccard_distances(roads: list[np.ndarray]) -> np.ndarray:
-    # PermutationAdapter already gives unique undirected edges, including the closing edge.
-    lengths = np.array([len(row) for row in roads])
-    _, columns = np.unique(np.concatenate(roads), return_inverse=True)
-    edges = csr_matrix((np.ones(columns.size), columns, np.r_[0, lengths.cumsum()]))
-    shared = (edges @ edges.T).toarray()
-    return 1 - shared / (lengths[:, None] + lengths - shared)
+# Tours and GP trees get the Jaccard map.
+def uses_jaccard_map(meta: RunMeta, metric: Metric) -> bool:
+    return metric is Metric.JACCARD and not (meta.genome_encoding == PERMUTATION and directed(meta.problem))
 
 
-def _jaccard_embedding(d: np.ndarray) -> np.ndarray:
-    """Classical scaling followed by equal-weight metric SMACOF in three dimensions."""
-    n = len(d)
-    squared = d**2
-    centered = squared.mean(axis=0) - squared
-    gram = 0.5 * (centered - centered.mean(axis=1, keepdims=True))
-    values, vectors = eigh(gram, subset_by_index=(n - COMPONENTS, n - 1))
-    keep = values > max(0.0, values[-1]) * 1e-12
-    xyz = gram @ (vectors[:, keep][:, ::-1] / np.sqrt(values[keep][::-1]))
-    xyz = _pad(xyz)
+# Jaccard MDS positions per node, in the fit's own units; nodes keep their place between refits.
+# The output is scaled so the shown nodes spanned -1..1 at the last refit.
+@dataclass
+class JaccardMap:
+    positions: np.ndarray = field(default_factory=lambda: np.full((0, COMPONENTS), np.nan))
+    fit: mds.Fit | None = None
+    centre: np.ndarray = field(default_factory=lambda: np.zeros(COMPONENTS))
+    factor: float = 1.0
+    rng: np.random.Generator = field(default_factory=lambda: np.random.default_rng(0))
 
-    previous = np.inf
-    for _ in range(SMACOF_STEPS):
-        current = cdist(xyz, xyz)
-        stress = np.square(current - d).sum()
-        if stress == 0 or (np.isfinite(previous) and previous - stress <= 1e-6 * previous):
-            break
-        previous = stress
-        ratio = np.divide(d, current, out=np.zeros_like(d), where=current > 0)
-        xyz = (ratio.sum(axis=1)[:, None] * xyz - ratio @ xyz) / n
-    return xyz
+    def scaled(self, positions: np.ndarray) -> np.ndarray:
+        return np.clip((positions - self.centre) * self.factor, -1.0, 1.0)
 
 
-def jaccard_layout(
-    meta: RunMeta, state: GraphState, ids: list[int], features: FeatureSet | FeatureStore | None, reference: np.ndarray | None = None
-) -> JaccardMDS | None:
-    """Positions for symmetric TSP networks, in visible node order."""
-    if meta.benchmark != "tsp" or meta.genome_encoding != PERMUTATION or not 3 <= len(ids) <= JACCARD_MAX_NODES:
-        return None
-    if features is None or features.sets is None:
-        return None
-    cities = meta.benchmark_params.get("num_cities", meta.benchmark_params.get("dimension"))
-    # Older logs omit the distance matrix. When present, exclude directed tours.
-    if "distances" in meta.problem:
-        try:
-            costs = np.asarray(meta.problem["distances"], dtype=float)
-        except (TypeError, ValueError, OverflowError):
-            return None
-        if costs.shape != (cities, cities) or not np.isfinite(costs).all() or not np.array_equal(costs, costs.T):
-            return None
-    usable = features.usable if isinstance(features, FeatureSet) else None
-    rows = _representatives(state, ids, features.matrix, usable)
-    roads = [features.sets[i] for i in rows]
-    if not cities or any(len(row) != cities for row in roads):
-        return None
+def _grow(jmap: JaccardMap, nodes: int) -> None:
+    if len(jmap.positions) < nodes:
+        jmap.positions = np.vstack([jmap.positions, np.full((nodes - len(jmap.positions), COMPONENTS), np.nan)])
 
+
+# Each node's medoid among its rows' sets. usable maps graph rows to feature rows in batch.
+def _medoids(jmap: JaccardMap, state: GraphState, ids: np.ndarray, sets: Sequence[np.ndarray], usable: np.ndarray | None) -> list[np.ndarray]:
+    owner = state.row_node[: state.rows]
+    order = np.argsort(owner, kind="stable")
+    starts = np.searchsorted(owner[order], ids)
+    ends = np.searchsorted(owner[order], ids, side="right")
+    found = []
+    for start, end in zip(starts.tolist(), ends.tolist()):
+        rows = order[start:end]
+        if usable is not None:
+            rows = usable[rows]
+        found.append(mds.medoid([sets[i] for i in rows.tolist()], jmap.rng))
+    return found
+
+
+# Fits the shown nodes, from the current map after the first fit, and keeps every other node's position.
+def refit_map(jmap: JaccardMap, state: GraphState, ids: np.ndarray, sets: Sequence[np.ndarray], usable: np.ndarray | None = None) -> None:
+    _grow(jmap, state.nodes)
+    if not ids.size:
+        return
+    medoids = _medoids(jmap, state, ids, sets, usable)
+    previous = keep = None
+    if jmap.fit is not None:
+        previous = jmap.positions[ids]
+        rank = {anchor.tobytes(): r for r, anchor in enumerate(jmap.fit.anchors)}
+        found = [(rank[m.tobytes()], i) for i, m in enumerate(medoids) if m.tobytes() in rank]
+        keep = np.array([i for _, i in sorted(found)], dtype=np.int64)
     with threadpool_limits(limits=1, user_api="blas"):
-        d = _jaccard_distances(roads)
-        if not d.any():
-            return None
-        try:
-            xyz = _jaccard_embedding(d)
-            # The solution is free to rotate or reflect. Use the same warm-up IDs on every
-            # fit, including finish(), so the orientation doesn't depend on chunk boundaries.
-            if reference is not None:
-                shared = np.flatnonzero(np.asarray(ids) < len(reference))
-                if len(shared) >= COMPONENTS:
-                    source = xyz[shared]
-                    target = reference[np.asarray(ids)[shared]]
-                    rotation, _ = orthogonal_procrustes(source - source.mean(axis=0), target - target.mean(axis=0))
-                    xyz = xyz @ rotation
-        except np.linalg.LinAlgError:
-            return None
+        jmap.fit = mds.fit(medoids, previous, keep)
+    jmap.positions[ids] = jmap.fit.positions
+    jmap.centre, jmap.factor = uniform_scale(jmap.fit.positions)
 
-    # Preserve relative distances with a single scale for all three axes.
-    span = np.ptp(xyz, axis=0)
-    if not np.isfinite(xyz).all() or not span.max():
-        return None
-    xyz = (xyz - xyz.min(axis=0) - span / 2) * (2 / span.max())
-    return JaccardMDS(x=xyz[:, 0].tolist(), y=xyz[:, 1].tolist(), z=xyz[:, 2].tolist())
+
+# Coordinates for rows about to be added, and each new node's position by (island, label) for record_new_nodes.
+# A row of a placed node takes its position; the first row of a new node places it from its own set.
+def place_rows(
+    jmap: JaccardMap, state: GraphState, keys: Sequence[tuple[int, int]], sets: Sequence[np.ndarray]
+) -> tuple[np.ndarray, dict[tuple[int, int], np.ndarray]]:
+    _grow(jmap, state.nodes)
+    nodes = np.array([state.node_of.get(key, -1) for key in keys], dtype=np.int64)
+    known = np.zeros(len(keys), dtype=bool)
+    known[nodes >= 0] = ~np.isnan(jmap.positions[nodes[nodes >= 0]]).any(axis=1)
+    coords = np.zeros((len(keys), COMPONENTS))
+    coords[known] = jmap.scaled(jmap.positions[nodes[known]])
+    first: dict[tuple[int, int], int] = {}
+    for i in np.flatnonzero(~known).tolist():
+        first.setdefault(keys[i], i)
+    if not first or jmap.fit is None:
+        return coords, {}
+    with threadpool_limits(limits=1, user_api="blas"):
+        positions = mds.place(jmap.fit, [sets[i] for i in first.values()])
+    fresh = dict(zip(first, positions))
+    for i in np.flatnonzero(~known).tolist():
+        coords[i] = jmap.scaled(fresh[keys[i]])
+    return coords, fresh
+
+
+def record_new_nodes(jmap: JaccardMap, state: GraphState, fresh: dict[tuple[int, int], np.ndarray]) -> None:
+    _grow(jmap, state.nodes)
+    for key, position in fresh.items():
+        jmap.positions[state.node_of[key]] = position
+
+
+def row_coords(jmap: JaccardMap, state: GraphState) -> np.ndarray:
+    _grow(jmap, state.nodes)
+    positions = jmap.positions[state.row_node[: state.rows]]
+    return jmap.scaled(np.where(np.isnan(positions), jmap.centre, positions))
+
+
+def jaccard_info(jmap: JaccardMap) -> JaccardLayout:
+    figures = jmap.fit.figures if jmap.fit is not None else mds.Figures(0.0, 0.0, None)
+    return JaccardLayout(method="jaccard_mds", stress_2d=figures.stress_2d, stress_3d=figures.stress_3d, neighbours_2d=figures.neighbours_2d)

@@ -4,8 +4,9 @@ import math
 
 import numpy as np
 
-from archipelago.config import Config
-from archipelago.search.stages.denstream import StreamDenStream
+from archipelago.config import EPSILON_RADIUS_CAP, Config
+from archipelago.encoding.features import FeatureSet, Metric
+from archipelago.search.stages.denstream import BatchDenStream, StreamDenStream, auto_epsilon
 
 
 def one(x: float) -> np.ndarray:
@@ -96,3 +97,43 @@ def test_cache_group_search_new_placement_rules() -> None:
     assert den.insert(one(500.0), 6.0, 99, None)[:2] == (2, "search")
     # The cache beats the group.
     assert den.insert(one(500.0), 7.0, 0, 7)[:2] == (0, "cache")
+
+
+# Unit vectors in many dimensions, like the edge sets of random tours: nearly orthogonal, so the nearest neighbour is about as far as any point.
+def near_orthogonal(count: int, dimension: int = 64) -> np.ndarray:
+    points = np.random.default_rng(3).normal(size=(count, dimension))
+    return points / np.linalg.norm(points, axis=1, keepdims=True)
+
+
+def test_epsilon_is_capped_below_the_radius_of_all_the_points() -> None:
+    points = near_orthogonal(500)
+    epsilon, calibration = auto_epsilon(points, Config(denstream=True))
+    assert calibration["epsilon_capped"]
+    assert calibration["epsilon_uncapped"] > calibration["radius_rms"] > epsilon
+    assert epsilon == EPSILON_RADIUS_CAP * calibration["radius_rms"]
+
+    clustered = BatchDenStream(Config(denstream=True))
+    rows = len(points)
+    features = FeatureSet(
+        points,
+        Metric.L2,
+        [str(i) for i in range(rows)],
+        np.ones(rows, bool),
+        np.arange(rows, dtype=float),
+        np.zeros(rows, np.int64),
+        np.zeros(rows, np.int64),
+    )
+    labels = clustered.fit_predict(features, np.zeros(rows, np.int64))
+    # Uncapped, one micro-cluster takes every point.
+    assert clustered.diagnostics()["largest_share"] < 0.5
+    assert np.unique(labels).size > 1
+
+
+def test_points_without_spread_keep_the_neighbour_distance() -> None:
+    config = Config(denstream=True, detail=2.0)
+    # Fractional values, whose mean rounds to a hair off the value itself.
+    for points in (np.full((2000, 8), 0.1), np.full((30, 8), 0.3), np.ones((1, 3))):
+        epsilon, calibration = auto_epsilon(points, config)
+        assert not calibration["epsilon_capped"]
+        # neighbour_distance falls back to 1.0 when no two points are apart.
+        assert epsilon == calibration["epsilon_uncapped"] == 0.5
