@@ -8,6 +8,7 @@ The kernels are written with [PyO3](https://pyo3.rs), which lets Python call Rus
 
 | File | What it speeds up |
 |---|---|
+| `src/optima/tsp/climb.rs` | Best-improvement 2-opt for TSP tours in the Optima analysis (`analyses/optima/tour.py`) |
 | `src/optima/gp/` | The GP local search the Optima analysis uses to build a run's reference LON (`analyses/optima/gp.py`) |
 | `src/encoding/features.rs` | The features GP trees and TSP tours are clustered on (`encoding/features.py`) |
 | `src/encoding/hashing.rs` | Feature hashing and the MinHash keys of the LSH stage (`encoding/hashing.py`) |
