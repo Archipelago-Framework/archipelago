@@ -4,8 +4,10 @@ import pytest
 from archipelago import kernels
 from archipelago.analyses.optima import gp
 from archipelago.analyses.optima.tour import tour_problem
-from archipelago.encoding.features import ExpressionTreeAdapter, PermutationAdapter
+from archipelago.config import Config
+from archipelago.encoding.features import ExpressionTreeAdapter, FeatureSet, Metric, PermutationAdapter
 from archipelago.encoding.hashing import MinHasher
+from archipelago.search.stages.denstream import BatchDenStream, StreamDenStream
 
 pytestmark = pytest.mark.skipif(kernels.native is None, reason="the archipelago-kernels package isn't installed")
 
@@ -96,3 +98,83 @@ def test_tour_climb_threshold(gain: float) -> None:
 def test_tour_climb_rejects_invalid_tours(tour: tuple[int, ...]) -> None:
     with pytest.raises(ValueError):
         kernels.native.tour_climb(np.zeros((4, 4)), tour)
+
+
+@pytest.mark.parametrize("group_size", [1, 3])
+def test_denstream_batch_matches_python(monkeypatch: pytest.MonkeyPatch, group_size: int) -> None:
+    rng = np.random.default_rng(27)
+    points = np.repeat(np.eye(12), 6, axis=0)
+    points = np.vstack([points, np.zeros((3, 12)), points + rng.normal(0, 0.01, points.shape)])
+    n = len(points)
+    times = np.arange(n, dtype=float) / n
+    times[75:] += 10
+    features = FeatureSet(points, Metric.L2, list(map(str, range(n))), np.ones(n, bool), times, np.zeros(n, int), np.zeros(n, int))
+    config = Config(denstream=True, denstream_epsilon=0.39, denstream_half_life=2)
+
+    def run():
+        stage = BatchDenStream(config)
+        labels = stage.fit_predict(features, np.arange(n) // group_size)
+        return labels, stage.row_weights, stage.diagnostics()
+
+    assert hasattr(kernels.native, "denstream_batch")
+    python, native = _both(monkeypatch, run)
+    np.testing.assert_array_equal(native[0], python[0])
+    np.testing.assert_array_equal(native[1], python[1])
+    assert native[2] == python[2]
+
+
+def test_denstream_stream_matches_python_at_every_step(monkeypatch: pytest.MonkeyPatch) -> None:
+    config = Config(denstream=True)
+    python, native = _both(monkeypatch, lambda: StreamDenStream(config, 0.4, 10.0, 80))
+    assert isinstance(native._kernel, kernels.native.DenStream)
+    points = np.vstack([np.eye(80), np.zeros((1, 80)), np.eye(80)])
+    for i, point in enumerate(points):
+        if i == 80:
+            for stage in (python, native):
+                stage.set_epsilon(0.5)
+                stage.set_half_life(4.0)
+        args = (point, float(i // 90) * 3, 0 if i == 91 else None, i % 4 if i > 80 else None)
+        assert native.insert(*args) == python.insert(*args)
+        assert native.weights() == python.weights()
+        assert native.diagnostics() == python.diagnostics()
+
+
+def test_denstream_decay_matches_python_exactly(monkeypatch: pytest.MonkeyPatch) -> None:
+    def run():
+        stage = StreamDenStream(Config(denstream=True), 0.1, 20.0, 1)
+        for i in range(40):
+            stage.insert(np.array([float(i % 3)]), i * 0.01, None, None)
+        return stage.weights()
+
+    python, native = _both(monkeypatch, run)
+    assert native == python
+
+
+def test_denstream_rejects_wrong_dimension_without_changing_state() -> None:
+    stage = StreamDenStream(Config(denstream=True), 0.1, 10.0, 2)
+    stage.insert(np.zeros(2), 0.0, None, None)
+    before = stage.diagnostics()
+    with pytest.raises(ValueError, match="dimension"):
+        stage.insert(np.zeros(1), 1.0, 0, None)
+    assert stage.diagnostics() == before
+    assert stage.weights() == {0: 1.0}
+
+
+def test_denstream_only_skips_ordering_for_a_clear_match(monkeypatch: pytest.MonkeyPatch) -> None:
+    from archipelago.search.stages import denstream
+
+    searches = []
+    nearest = denstream._stream_nearest
+
+    def track(centres, live, point):
+        searches.append(float(point[0]))
+        return nearest(centres, live, point)
+
+    monkeypatch.setattr(denstream, "_stream_nearest", track)
+    stage = StreamDenStream(Config(denstream=True), 0.1, 10.0, 1)
+    for x in (0.0, 2.0, 2.0, 0.0):
+        stage.insert(np.array([x]), 0.0, None, None)
+    assert searches == [2.0, 2.0]
+    stage.set_epsilon(1.0)
+    assert stage.insert(np.array([1.0]), 0.0, None, None)[:2] == (0, "search")
+    assert searches == [2.0, 2.0, 1.0]
