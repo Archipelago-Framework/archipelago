@@ -12,6 +12,7 @@ The kernels are written with [PyO3](https://pyo3.rs), which lets Python call Rus
 | `src/optima/gp/` | The GP local search the Optima analysis uses to build a run's reference LON (`analyses/optima/gp.py`) |
 | `src/encoding/features.rs` | The features GP trees and TSP tours are clustered on (`encoding/features.py`) |
 | `src/encoding/hashing.rs` | Feature hashing and the MinHash keys of the LSH stage (`encoding/hashing.py`) |
+| `src/search/denstream/` | Batch and streaming DenStream updates, fading and pruning. Rust tries a clear nearest centre first. NumPy handles ties, fallback ordering and all radius decisions (`search/stages/denstream.py`). |
 | `src/numeric.rs` | Sums done in the same order as numpy |
 
 ## Package Installation
