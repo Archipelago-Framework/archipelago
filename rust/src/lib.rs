@@ -17,10 +17,17 @@ mod optima {
 
         pub use kernel::GpKernel;
     }
+
+    pub mod tsp {
+        mod climb;
+
+        pub(crate) use climb::tour_climb;
+    }
 }
 
 #[pymodule]
 fn archipelago_kernels(m: &Bound<'_, PyModule>) -> PyResult<()> {
+    m.add_function(wrap_pyfunction!(optima::tsp::tour_climb, m)?)?;
     m.add_class::<optima::gp::GpKernel>()?;
     m.add_function(wrap_pyfunction!(encoding::hashing::minhash, m)?)?;
     m.add_function(wrap_pyfunction!(encoding::features::tree_features, m)?)?;

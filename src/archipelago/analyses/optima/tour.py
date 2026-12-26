@@ -3,6 +3,7 @@ from math import isclose
 
 import numpy as np
 
+from ... import kernels
 from ...encoding.features import DECODE_ERRORS
 from ...encoding.genome import PERMUTATION, decode
 from ...records import Evaluation
@@ -26,9 +27,11 @@ def tour_problem(definition: dict) -> Problem | None:
     if not np.isfinite(distances).all() or (distances < 0).any() or not np.array_equal(distances, distances.T):
         return None
     n = len(distances)
-    invalid_moves = np.tri(n, k=1, dtype=bool)
-    # The first and last tour edges share a city.
-    invalid_moves[0, -1] = True
+    native_climb = getattr(kernels.native, "tour_climb", None)
+    if native_climb is None:
+        invalid_moves = np.tri(n, k=1, dtype=bool)
+        # The first and last tour edges share a city.
+        invalid_moves[0, -1] = True
 
     def score(tour: tuple[int, ...]) -> float:
         vector = np.asarray(tour)
@@ -48,6 +51,8 @@ def tour_problem(definition: dict) -> Problem | None:
 
     @lru_cache(maxsize=4096)
     def climb(tour: tuple[int, ...]) -> tuple[int, ...]:
+        if native_climb is not None:
+            return tuple(native_climb(distances, tour))
         closed = np.asarray((*tour, tour[0]))
         while (move := best_move(closed)) is not None:
             a, b = move
