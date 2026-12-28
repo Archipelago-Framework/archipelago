@@ -22,7 +22,7 @@ fn best_move(distances: ArrayView2<'_, f64>, tour: &[usize]) -> Option<(usize, u
 }
 
 #[pyfunction]
-pub(crate) fn tour_climb(distances: PyReadonlyArray2<'_, f64>, mut tour: Vec<usize>) -> PyResult<Vec<usize>> {
+pub(crate) fn tour_climb(py: Python<'_>, distances: PyReadonlyArray2<'_, f64>, mut tour: Vec<usize>) -> PyResult<Vec<usize>> {
     let distances = distances.as_array();
     let n = tour.len();
     if n < 4 || distances.dim() != (n, n) {
@@ -36,14 +36,16 @@ pub(crate) fn tour_climb(distances: PyReadonlyArray2<'_, f64>, mut tour: Vec<usi
         seen[city] = true;
     }
 
-    while let Some((i, j)) = best_move(distances, &tour) {
-        tour[i + 1..=j].reverse();
-        if let Some(start) = tour.iter().position(|&city| city == 0) {
-            tour.rotate_left(start);
+    Ok(py.allow_threads(move || {
+        while let Some((i, j)) = best_move(distances, &tour) {
+            tour[i + 1..=j].reverse();
+            if let Some(start) = tour.iter().position(|&city| city == 0) {
+                tour.rotate_left(start);
+            }
+            if tour[1] > tour[n - 1] {
+                tour[1..].reverse();
+            }
         }
-        if tour[1] > tour[n - 1] {
-            tour[1..].reverse();
-        }
-    }
-    Ok(tour)
+        tour
+    }))
 }
