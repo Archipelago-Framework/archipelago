@@ -100,6 +100,46 @@ def test_tour_climb_rejects_invalid_tours(tour: tuple[int, ...]) -> None:
         kernels.native.tour_climb(np.zeros((4, 4)), tour)
 
 
+# Fractional distances round, so the kernel only picks the same moves if it adds them up in the same order as Python.
+def test_tour_climb_matches_python_on_fractional_distances(monkeypatch: pytest.MonkeyPatch) -> None:
+    rng = np.random.default_rng(27)
+    for n in (5, 12, 40):
+        cities = rng.random((n, 2)) * 100
+        euclidean = np.linalg.norm(cities[:, None] - cities[None], axis=2)
+        steps = np.triu(rng.integers(1, 5, size=(n, n)), 1) * 0.1
+        for distances in (euclidean, steps + steps.T):
+            python, native = _both(monkeypatch, lambda distances=distances: tour_problem({"distances": distances}))
+            for _ in range(20):
+                tour = tuple(map(int, rng.permutation(n)))
+                assert native.climb(tour) == python.climb(tour)
+
+
+# A float64 field of a packed struct: its strides (36, 9) aren't whole float64 steps.
+def test_tour_climb_matches_python_on_unaligned_distances(monkeypatch: pytest.MonkeyPatch) -> None:
+    packed = np.zeros((4, 4), dtype=[("distance", "f8"), ("other", "i1")])
+    packed["distance"][0, 1] = packed["distance"][1, 0] = 1
+    python, native = _both(monkeypatch, lambda: tour_problem({"distances": packed["distance"]}))
+    assert native.climb((0, 1, 2, 3)) == python.climb((0, 1, 2, 3)) == (0, 2, 1, 3)
+
+
+# Without the check this matrix makes the climb alternate between two tours forever.
+def test_tour_climb_rejects_asymmetric_distances() -> None:
+    distances = np.zeros((4, 4))
+    distances[0, 1] = distances[2, 1] = 1
+    with pytest.raises(ValueError):
+        kernels.native.tour_climb(distances, (0, 1, 2, 3))
+
+
+# Read with the wrong strides, this packed matrix still looks symmetric, so only the layout check stops a wrong tour.
+def test_tour_climb_rejects_packed_and_misaligned_distances() -> None:
+    packed = np.zeros((4, 4), dtype=[("distance", "f8"), ("other", "i2")])["distance"]
+    packed[2, 3] = packed[3, 2] = 1
+    misaligned = np.frombuffer(bytearray(4 * 4 * 8 + 1), dtype=np.float64, offset=1).reshape(4, 4)
+    for distances in (packed, misaligned):
+        with pytest.raises(ValueError, match="aligned, contiguous"):
+            kernels.native.tour_climb(distances, (0, 1, 2, 3))
+
+
 @pytest.mark.parametrize("group_size", [1, 3])
 def test_denstream_batch_matches_python(monkeypatch: pytest.MonkeyPatch, group_size: int) -> None:
     rng = np.random.default_rng(27)

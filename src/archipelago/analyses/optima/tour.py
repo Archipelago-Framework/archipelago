@@ -26,6 +26,8 @@ def tour_problem(definition: dict) -> Problem | None:
         return None
     if not np.isfinite(distances).all() or (distances < 0).any() or not np.array_equal(distances, distances.T):
         return None
+    # The Rust kernel misreads arrays whose rows aren't laid out in whole float64 steps.
+    distances = np.require(distances, requirements=["C", "A"])
     n = len(distances)
     native_climb = getattr(kernels.native, "tour_climb", None)
     if native_climb is None:
