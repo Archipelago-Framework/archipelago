@@ -1,10 +1,12 @@
 from math import cos, dist, isclose, pi, sin
 from typing import Any
 
+import numpy as np
 import pytest
 
 from archipelago.analyses.migration_outcomes import build_migration_outcomes
 from archipelago.analyses.optima import build_optima
+from archipelago.analyses.optima.tour import tour_problem
 from archipelago.models import Optima, Unavailable
 from archipelago.ordering import canonical_run
 
@@ -138,3 +140,25 @@ def test_a_descendant_counts_only_until_the_next_delivery_reaches_the_island() -
     assert outcomes.baseline == [9.0, 8.0]
     assert outcomes.baseline_kind[0] == "best_so_far"
     assert outcomes.descendant_before_next == [8.0, None]
+
+
+# At 1e8 the rounding error of a gain is above 1e-9, so with a fixed cutoff the climb cycled between equal tours forever.
+def test_the_tsp_climb_ends_when_rounding_errors_are_large() -> None:
+    distances = np.full((4, 4), 0.01)
+    distances[0, :] = distances[:, 0] = 1e8
+    np.fill_diagonal(distances, 0)
+    problem = tour_problem({"distances": distances})
+    assert problem is not None
+    for tour in ((0, 1, 2, 3), (0, 1, 3, 2), (0, 2, 1, 3)):
+        assert sorted(problem.climb(tour)) == [0, 1, 2, 3]
+
+
+# The cutoff for rounding errors must only look at the edges of a move, or one huge edge elsewhere hides real improvements.
+def test_a_huge_edge_elsewhere_does_not_hide_a_tsp_improvement() -> None:
+    distances = np.ones((5, 5))
+    np.fill_diagonal(distances, 0)
+    distances[0, 1] = distances[1, 0] = 2
+    distances[1, 4] = distances[4, 1] = 1e14
+    problem = tour_problem({"distances": distances})
+    assert problem is not None
+    assert problem.score(problem.climb((0, 1, 2, 3, 4))) == 5

@@ -34,6 +34,9 @@ def tour_problem(definition: dict) -> Problem | None:
         invalid_moves = np.tri(n, k=1, dtype=bool)
         # The first and last tour edges share a city.
         invalid_moves[0, -1] = True
+    # A gain under 1e-15 of the edges it removes can be pure rounding error, and taking those can loop the climb forever.
+    # With smaller distances than this, the 1e-9 cutoff in best_move already rules them out.
+    large = distances.max() > 1e5
 
     def score(tour: tuple[int, ...]) -> float:
         vector = np.asarray(tour)
@@ -45,9 +48,12 @@ def tour_problem(definition: dict) -> Problem | None:
         ordered = distances[:, closed][closed]
         old_edges = np.diag(ordered[:-1, 1:])
         gains = old_edges[:, None] + old_edges[None, :]
+        smallest = 1e-15 * gains if large else None
         gains -= ordered[:-1, :-1]
         gains -= ordered[1:, 1:]
         gains[invalid_moves] = -np.inf
+        if large:
+            gains[~(gains > smallest)] = -np.inf
         best = int(gains.argmax())
         return divmod(best, n) if gains.flat[best] > 1e-9 else None
 
