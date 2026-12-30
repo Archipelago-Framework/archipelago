@@ -235,3 +235,40 @@ def test_denstream_falls_back_to_python_on_older_kernels(monkeypatch: pytest.Mon
     stage = StreamDenStream(Config(denstream=True), 0.1, 10.0, 1)
     assert stage.insert(np.zeros(1), 0.0, None, None) == (0, "new", None)
     assert "has no DenStream" in caplog.text
+
+
+# float32 values this close only count as one cluster when the maths is done in float32, and the packed point's stride is 9 bytes.
+def test_denstream_stream_matches_python_whatever_the_input_layout(monkeypatch: pytest.MonkeyPatch) -> None:
+    packed = np.zeros(2, dtype=[("value", "f8"), ("other", "i1")])["value"]
+    packed[1] = 2
+    for size, points in ((1, [np.array([10000], np.float32), np.array([10001], np.float32)]), (2, [packed, packed])):
+        python, native = _both(monkeypatch, lambda size=size: StreamDenStream(Config(denstream=True), 0.4, 10.0, size))
+        for point in points:
+            assert native.insert(point, 0.0, None, None) == python.insert(point, 0.0, None, None)
+        assert native.weights() == python.weights()
+
+
+def test_denstream_kernels_reject_packed_arrays() -> None:
+    from archipelago.search.stages.denstream import _accept, _nearest
+
+    packed = np.zeros((3, 2), dtype=[("value", "f8"), ("other", "i1")])["value"]
+    plain, ones, params = np.zeros((3, 2)), np.ones(3), (0.4, 0.1, 5.0, 10.0)
+    for points, weights, times in ((packed, ones, ones), (plain, packed[:, 0], ones), (plain, ones, packed[:, 0])):
+        with pytest.raises(ValueError, match="packed"):
+            kernels.native.denstream_batch(points, weights, times, params, _nearest, _accept)
+    stage = kernels.native.DenStream(2, 0.1, 10.0, 5.0, _nearest, _accept)
+    with pytest.raises(ValueError, match="packed"):
+        stage.insert(packed[0], 0.0, 0.4, None, None)
+
+
+def test_denstream_ignores_negative_cached_labels_like_python(monkeypatch: pytest.MonkeyPatch) -> None:
+    for stage in _both(monkeypatch, lambda: StreamDenStream(Config(denstream=True), 0.4, 10.0, 1)):
+        stage.insert(np.zeros(1), 0.0, None, 5)
+        assert not stage.alive(-1)
+        assert stage.insert(np.zeros(1), 0.0, -1, 5) == (0, "group", None)
+
+
+# The dashboard lists the diagnostics in the order they arrive, so it must not change between updates.
+def test_denstream_diagnostics_keep_the_python_order(monkeypatch: pytest.MonkeyPatch) -> None:
+    python, native = _both(monkeypatch, lambda: StreamDenStream(Config(denstream=True), 0.4, 10.0, 1))
+    assert all(list(native.diagnostics()) == list(python.diagnostics()) for _ in range(10))

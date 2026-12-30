@@ -1,20 +1,23 @@
 use super::state::{Snapshot, State};
+use crate::numeric::check_layout;
 use numpy::{PyArray1, PyArray2, PyReadonlyArray1, PyUntypedArrayMethods};
-use pyo3::{exceptions::PyValueError, prelude::*};
-use std::collections::HashMap;
+use pyo3::{exceptions::PyValueError, prelude::*, types::PyDict};
 
-type Batch = (Vec<usize>, Vec<Snapshot>, HashMap<&'static str, usize>);
+type Batch<'py> = (Vec<usize>, Vec<Snapshot>, Bound<'py, PyDict>);
 
 #[pyfunction]
-pub(crate) fn denstream_batch(
-    points: &Bound<'_, PyArray2<f64>>,
+pub(crate) fn denstream_batch<'py>(
+    points: &Bound<'py, PyArray2<f64>>,
     weights: PyReadonlyArray1<'_, f64>,
     times: PyReadonlyArray1<'_, f64>,
     params: (f64, f64, f64, f64),
     nearest: Py<PyAny>,
     radius: Py<PyAny>,
-) -> PyResult<Batch> {
+) -> PyResult<Batch<'py>> {
     let py = points.py();
+    check_layout(points)?;
+    check_layout(&weights)?;
+    check_layout(&times)?;
     let (weights, times) = (weights.as_array(), times.as_array());
     let n = points.shape()[0];
     if weights.len() != n || times.len() != n {
@@ -33,5 +36,5 @@ pub(crate) fn denstream_batch(
     if let Some(&end) = times.last() {
         state.rescale(py, end)?;
     }
-    Ok((labels, state.snapshot(py)?, state.counts()))
+    Ok((labels, state.snapshot(py)?, state.counts(py)?))
 }

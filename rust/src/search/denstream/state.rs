@@ -1,7 +1,10 @@
 use numpy::ndarray::Dimension;
 use numpy::{IntoPyArray, PyArray1, PyArray2, PyArrayMethods, PyUntypedArrayMethods};
-use pyo3::{exceptions::PyValueError, prelude::*, types::PyFloat};
-use std::collections::HashMap;
+use pyo3::{
+    exceptions::PyValueError,
+    prelude::*,
+    types::{IntoPyDict, PyDict, PyFloat},
+};
 
 pub(super) struct Cluster {
     pub label: usize,
@@ -91,7 +94,9 @@ impl State {
         }
     }
 
-    pub fn position(&self, label: usize) -> Option<usize> {
+    // Labels come in signed: Python treats a negative one as a cluster that isn't there.
+    pub fn position(&self, label: i64) -> Option<usize> {
+        let label = usize::try_from(label).ok()?;
         self.clusters.binary_search_by_key(&label, |c| c.label).ok()
     }
 
@@ -266,14 +271,16 @@ impl State {
             .collect()
     }
 
-    pub fn counts(&self) -> HashMap<&'static str, usize> {
-        HashMap::from([
+    // A dict in the Python code's order, since the dashboard lists the counts in the order they arrive.
+    pub fn counts<'py>(&self, py: Python<'py>) -> PyResult<Bound<'py, PyDict>> {
+        [
             ("micro_clusters_created", self.created),
             ("micro_clusters_pruned", self.created - self.clusters.len()),
             ("merges_into_potential", self.potential),
             ("merges_into_outlier", self.outlier),
             ("micro_clusters_surviving", self.clusters.len()),
-        ])
+        ]
+        .into_py_dict(py)
     }
 }
 

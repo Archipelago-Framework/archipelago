@@ -413,8 +413,10 @@ class StreamDenStream:
     # Place one row. Returns its micro-cluster label, how it was placed (cache, group, search or
     # new), and the labels pruned right after it (None if no prune ran, [] if one removed nothing).
     def insert(self, point: np.ndarray, now: float, cached: int | None, group: int | None) -> tuple[int, str, list[int] | None]:
+        # A plain float64 copy, so both paths see the same numbers whatever the input's type or memory layout.
+        point = np.array(point, dtype=np.float64)
         if self._kernel is not None:
-            result = self._kernel.insert(np.asarray(point, dtype=np.float64), now, self.epsilon, cached, group)
+            result = self._kernel.insert(point, now, self.epsilon, cached, group)
             self.now = now
             self.input_points += 1
             return result

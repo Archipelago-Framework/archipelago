@@ -1,6 +1,7 @@
 use super::state::{Snapshot, State};
+use crate::numeric::check_layout;
 use numpy::PyArray1;
-use pyo3::prelude::*;
+use pyo3::{prelude::*, types::PyDict};
 use std::collections::HashMap;
 
 #[pyclass]
@@ -26,12 +27,13 @@ impl DenStream {
         point: &Bound<'_, PyArray1<f64>>,
         now: f64,
         epsilon: f64,
-        cached: Option<usize>,
+        cached: Option<i64>,
         group: Option<i64>,
     ) -> PyResult<(usize, &'static str, Option<Vec<usize>>)> {
+        check_layout(point)?;
         let (target, how) = if let Some(index) = cached.and_then(|label| self.state.position(label)) {
             (Some(index), "cache")
-        } else if let Some(index) = group.and_then(|g| self.fed.get(&g)).and_then(|&label| self.state.position(label)) {
+        } else if let Some(index) = group.and_then(|g| self.fed.get(&g)).and_then(|&label| self.state.position(label as i64)) {
             (Some(index), "group")
         } else {
             (None, "search")
@@ -45,7 +47,7 @@ impl DenStream {
         Ok((label, if created { "new" } else { how }, gone))
     }
 
-    fn alive(&self, label: usize) -> bool {
+    fn alive(&self, label: i64) -> bool {
         self.state.position(label).is_some()
     }
 
@@ -62,7 +64,7 @@ impl DenStream {
         self.state.snapshot(py)
     }
 
-    fn counts(&self) -> HashMap<&'static str, usize> {
-        self.state.counts()
+    fn counts<'py>(&self, py: Python<'py>) -> PyResult<Bound<'py, PyDict>> {
+        self.state.counts(py)
     }
 }
