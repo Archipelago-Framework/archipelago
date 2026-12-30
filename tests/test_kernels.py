@@ -1,3 +1,5 @@
+from types import SimpleNamespace
+
 import numpy as np
 import pytest
 
@@ -140,6 +142,14 @@ def test_tour_climb_rejects_packed_and_misaligned_distances() -> None:
             kernels.native.tour_climb(distances, (0, 1, 2, 3))
 
 
+def test_tour_climb_falls_back_to_python_on_older_kernels(monkeypatch: pytest.MonkeyPatch, caplog: pytest.LogCaptureFixture) -> None:
+    distances = np.zeros((4, 4))
+    distances[0, 1] = distances[1, 0] = 1
+    monkeypatch.setattr(kernels, "native", SimpleNamespace())
+    assert tour_problem({"distances": distances}).climb((0, 1, 2, 3)) == (0, 2, 1, 3)
+    assert "has no tour_climb" in caplog.text
+
+
 @pytest.mark.parametrize("group_size", [1, 3])
 def test_denstream_batch_matches_python(monkeypatch: pytest.MonkeyPatch, group_size: int) -> None:
     rng = np.random.default_rng(27)
@@ -218,3 +228,10 @@ def test_denstream_only_skips_ordering_for_a_clear_match(monkeypatch: pytest.Mon
     stage.set_epsilon(1.0)
     assert stage.insert(np.array([1.0]), 0.0, None, None)[:2] == (0, "search")
     assert searches == [2.0, 2.0, 1.0]
+
+
+def test_denstream_falls_back_to_python_on_older_kernels(monkeypatch: pytest.MonkeyPatch, caplog: pytest.LogCaptureFixture) -> None:
+    monkeypatch.setattr(kernels, "native", SimpleNamespace())
+    stage = StreamDenStream(Config(denstream=True), 0.1, 10.0, 1)
+    assert stage.insert(np.zeros(1), 0.0, None, None) == (0, "new", None)
+    assert "has no DenStream" in caplog.text

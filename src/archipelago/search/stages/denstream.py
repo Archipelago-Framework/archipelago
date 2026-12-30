@@ -154,7 +154,7 @@ class BatchDenStream:
         prune_period = prune_period_for(potential_threshold, lam)
 
         params = (epsilon, lam, potential_threshold, prune_period)
-        batch = getattr(kernels.native, "denstream_batch", None)
+        batch = kernels.find("denstream_batch")
         if batch is not None and points.dtype == np.float64:
             assignments, survivors, stats = batch(points, weights, np.asarray(times, dtype=np.float64), params, _nearest, _accept)
             clusters = _snapshot(survivors)
@@ -354,7 +354,7 @@ class StreamDenStream:
         self.input_points = 0
         self.epsilons = [epsilon]
         self.half_lives = [half_life]
-        kernel = getattr(kernels.native, "DenStream", None)
+        kernel = kernels.find("DenStream")
         self._kernel = None
         if kernel is not None:
             self._kernel = kernel(dimension, self.lam, self.prune_period, self.potential_threshold, _stream_nearest, _accept)

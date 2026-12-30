@@ -9,7 +9,10 @@ dependencies = ["numpy>=2.0", "scikit-learn>=1.5", "pydantic>=2.8", "scipy>=1.10
 
 [project.optional-dependencies]
 # Optional Rust versions of parts of the clustering and analysis, to speed up computation
-kernels = ["archipelago-kernels @ git+https://github.com/Archipelago-Framework/archipelago#subdirectory=rust"]
+kernels = [
+  "archipelago-kernels @ git+https://github.com/Archipelago-Framework/archipelago#subdirectory=rust",
+  "archipelago-kernels>=0.2.0",
+]
 
 [project.urls]
 Repository = "https://github.com/Archipelago-Framework/archipelago"

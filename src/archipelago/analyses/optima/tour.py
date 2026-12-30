@@ -29,11 +29,9 @@ def tour_problem(definition: dict) -> Problem | None:
     # The Rust kernel misreads arrays whose rows aren't laid out in whole float64 steps.
     distances = np.require(distances, requirements=["C", "A"])
     n = len(distances)
-    native_climb = getattr(kernels.native, "tour_climb", None)
-    if native_climb is None:
-        invalid_moves = np.tri(n, k=1, dtype=bool)
-        # The first and last tour edges share a city.
-        invalid_moves[0, -1] = True
+    invalid_moves = np.tri(n, k=1, dtype=bool)
+    # The first and last tour edges share a city.
+    invalid_moves[0, -1] = True
     # A gain under 1e-15 of the edges it removes can be pure rounding error, and taking those can loop the climb forever.
     # With smaller distances than this, the 1e-9 cutoff in best_move already rules them out.
     large = distances.max() > 1e5
@@ -59,8 +57,6 @@ def tour_problem(definition: dict) -> Problem | None:
 
     @lru_cache(maxsize=4096)
     def climb(tour: tuple[int, ...]) -> tuple[int, ...]:
-        if native_climb is not None:
-            return tuple(native_climb(distances, tour))
         closed = np.asarray((*tour, tour[0]))
         while (move := best_move(closed)) is not None:
             a, b = move
@@ -71,6 +67,10 @@ def tour_problem(definition: dict) -> Problem | None:
             elif closed[1] > closed[-2]:
                 closed = closed[::-1]
         return tuple(closed[:-1].tolist())
+
+    native_climb = kernels.find("tour_climb")
+    if native_climb is not None:
+        climb = lru_cache(maxsize=4096)(lambda tour: tuple(native_climb(distances, tour)))
 
     def perturb(tour: tuple[int, ...], rng: np.random.Generator) -> tuple[int, ...]:
         if n < 8:
