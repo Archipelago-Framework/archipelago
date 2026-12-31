@@ -30,7 +30,7 @@ jobs:
         with:
           components: rustfmt, clippy
       - run: cargo fmt --check
-      - run: cargo clippy --release --locked -- -D warnings
+      - run: cargo clippy --release --locked --all-targets -- -D warnings
 
   test:
     name: Tests (${{ matrix.name }})

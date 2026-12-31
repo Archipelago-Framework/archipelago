@@ -19,6 +19,10 @@ fn allow_resolvable_gaps_but_defer_rounded_ties() {
     centres[65] = f64::EPSILON.sqrt();
     assert_eq!(clear_nearest(&centres, &[0.0; 64]), None);
     assert_eq!(clear_nearest(&[1e-155, 2e-155], &[0.0]), None);
+    // A gap of 20 EPSILON is less than 64 summed squares can be off by, so numpy might order these two the other way.
+    centres[64] = 1.0 + 10.0 * f64::EPSILON;
+    centres[65] = 0.0;
+    assert_eq!(clear_nearest(&centres, &[0.0; 64]), None);
 }
 
 #[test]

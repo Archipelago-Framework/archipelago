@@ -189,6 +189,23 @@ def test_denstream_stream_matches_python_at_every_step(monkeypatch: pytest.Monke
         assert native.diagnostics() == python.diagnostics()
 
 
+# Long enough to outgrow the first 64 centres, prune clusters from the middle and search among the ones that moved up.
+# The uneven steps reach fading factors that a less exact power function rounds differently.
+def test_denstream_stream_matches_python_through_growth_and_pruning(monkeypatch: pytest.MonkeyPatch) -> None:
+    rng = np.random.default_rng(29)
+    centres = rng.normal(size=(100, 3)) * 10
+    visits = np.r_[np.arange(100), rng.integers(100, size=100), rng.choice(np.arange(0, 100, 7), size=400)]
+    points = centres[visits] + rng.normal(0, 0.05, (len(visits), 3))
+    times = np.r_[np.zeros(200), np.cumsum(rng.uniform(0, 0.5, 400))].tolist()
+    python, native = _both(monkeypatch, lambda: StreamDenStream(Config(denstream=True), 0.3, 20.0, 3))
+    for point, now in zip(points, times, strict=True):
+        assert native.insert(point, now, None, None) == python.insert(point, now, None, None)
+        assert native.weights() == python.weights()
+    counts = native.diagnostics()
+    assert counts == python.diagnostics()
+    assert counts["micro_clusters_created"] > 64 and counts["micro_clusters_pruned"] > 0
+
+
 def test_denstream_decay_matches_python_exactly(monkeypatch: pytest.MonkeyPatch) -> None:
     def run():
         stage = StreamDenStream(Config(denstream=True), 0.1, 20.0, 1)

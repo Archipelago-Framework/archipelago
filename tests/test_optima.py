@@ -162,3 +162,14 @@ def test_a_huge_edge_elsewhere_does_not_hide_a_tsp_improvement() -> None:
     problem = tour_problem({"distances": distances})
     assert problem is not None
     assert problem.score(problem.climb((0, 1, 2, 3, 4))) == 5
+
+
+# At 1e9 the smallest gain that counts is 2e-6, which the Python and Rust climbs must agree on.
+@pytest.mark.parametrize(("gain", "climbed"), [(1e-6, (0, 1, 2, 3)), (2e-5, (0, 2, 1, 3))])
+def test_the_tsp_climb_only_ignores_gains_as_small_as_rounding_errors(gain: float, climbed: tuple[int, ...]) -> None:
+    distances = np.full((4, 4), 1e9)
+    distances[0, 1] = distances[1, 0] = 1e9 + gain
+    np.fill_diagonal(distances, 0)
+    problem = tour_problem({"distances": distances})
+    assert problem is not None
+    assert problem.climb((0, 1, 2, 3)) == climbed

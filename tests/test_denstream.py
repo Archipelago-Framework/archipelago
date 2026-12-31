@@ -147,9 +147,10 @@ def test_radius_on_epsilon_is_accepted() -> None:
 
 
 def test_stream_ties_use_lowest_label_in_numpy_shortlist() -> None:
-    centres = np.eye(12)
-    stage = StreamDenStream(Config(denstream=True), 0.5, 10.0, 12)
-    for point in centres:
+    # Two farther centres first, so numpy's shortlist of the nine tied ones comes back out of order.
+    distances = np.array([2.0] * 2 + [1.0] * 9)
+    stage = StreamDenStream(Config(denstream=True), 0.5, 10.0, 11)
+    for point in np.diag(distances):
         stage.insert(point, 0.0, None, None)
-    nearest = np.argpartition(np.ones(12), 7)[:8]
-    assert stage.insert(np.zeros(12), 0.0, None, None) == (min(nearest), "search", None)
+    nearest = np.argpartition(distances, 7)[:8]
+    assert stage.insert(np.zeros(11), 0.0, None, None) == (min(nearest), "search", None)
