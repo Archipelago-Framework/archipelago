@@ -137,3 +137,20 @@ def test_points_without_spread_keep_the_neighbour_distance() -> None:
         assert not calibration["epsilon_capped"]
         # neighbour_distance falls back to 1.0 when no two points are apart.
         assert epsilon == calibration["epsilon_uncapped"] == 0.5
+
+
+def test_radius_on_epsilon_is_accepted() -> None:
+    for epsilon, label in [(np.nextafter(0.5, 0), 1), (0.5, 0), (np.nextafter(0.5, 1), 0)]:
+        stage = StreamDenStream(Config(denstream=True), epsilon, 10.0, 1)
+        stage.insert(one(0.0), 0.0, None, None)
+        assert stage.insert(one(1.0), 0.0, None, None)[0] == label
+
+
+def test_stream_ties_use_lowest_label_in_numpy_shortlist() -> None:
+    # Two farther centres first, so numpy's shortlist of the nine tied ones comes back out of order.
+    distances = np.array([2.0] * 2 + [1.0] * 9)
+    stage = StreamDenStream(Config(denstream=True), 0.5, 10.0, 11)
+    for point in np.diag(distances):
+        stage.insert(point, 0.0, None, None)
+    nearest = np.argpartition(distances, 7)[:8]
+    assert stage.insert(np.zeros(11), 0.0, None, None) == (min(nearest), "search", None)

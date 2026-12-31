@@ -1,3 +1,6 @@
+use numpy::{ndarray::Dimension, PyArray, PyArrayMethods, PyUntypedArrayMethods};
+use pyo3::{exceptions::PyValueError, prelude::*};
+
 // numpy's pairwise summation for float64 (blocks of 128, 8 accumulators), so sums match np.add.reduce
 pub fn pairwise_sum(a: &[f64]) -> f64 {
     let n = a.len();
@@ -21,4 +24,12 @@ pub fn pairwise_sum(a: &[f64]) -> f64 {
         sum += v;
     }
     sum
+}
+
+pub fn check_layout<D: Dimension>(array: &Bound<'_, PyArray<f64, D>>) -> PyResult<()> {
+    let step = size_of::<f64>() as isize;
+    if array.strides().iter().any(|stride| stride % step != 0) || !array.data().is_aligned() {
+        return Err(PyValueError::new_err("expected an aligned float64 array, not a packed one"));
+    }
+    Ok(())
 }

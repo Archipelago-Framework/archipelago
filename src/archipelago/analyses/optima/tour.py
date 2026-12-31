@@ -26,12 +26,15 @@ def tour_problem(definition: dict) -> Problem | None:
         return None
     if not np.isfinite(distances).all() or (distances < 0).any() or not np.array_equal(distances, distances.T):
         return None
+    # The Rust kernel only takes an aligned, contiguous matrix.
+    distances = np.require(distances, requirements=["C", "A"])
     n = len(distances)
-    native_climb = getattr(kernels.native, "tour_climb", None)
-    if native_climb is None:
-        invalid_moves = np.tri(n, k=1, dtype=bool)
-        # The first and last tour edges share a city.
-        invalid_moves[0, -1] = True
+    invalid_moves = np.tri(n, k=1, dtype=bool)
+    # The first and last tour edges share a city.
+    invalid_moves[0, -1] = True
+    # A gain under 1e-15 of the edges it removes can be pure rounding error, and taking those can loop the climb forever.
+    # With smaller distances than this, the 1e-9 cutoff in best_move already rules them out.
+    large = distances.max() > 1e5
 
     def score(tour: tuple[int, ...]) -> float:
         vector = np.asarray(tour)
@@ -43,16 +46,17 @@ def tour_problem(definition: dict) -> Problem | None:
         ordered = distances[:, closed][closed]
         old_edges = np.diag(ordered[:-1, 1:])
         gains = old_edges[:, None] + old_edges[None, :]
+        smallest = 1e-15 * gains if large else None
         gains -= ordered[:-1, :-1]
         gains -= ordered[1:, 1:]
         gains[invalid_moves] = -np.inf
+        if large:
+            gains[~(gains > smallest)] = -np.inf
         best = int(gains.argmax())
         return divmod(best, n) if gains.flat[best] > 1e-9 else None
 
     @lru_cache(maxsize=4096)
     def climb(tour: tuple[int, ...]) -> tuple[int, ...]:
-        if native_climb is not None:
-            return tuple(native_climb(distances, tour))
         closed = np.asarray((*tour, tour[0]))
         while (move := best_move(closed)) is not None:
             a, b = move
@@ -63,6 +67,10 @@ def tour_problem(definition: dict) -> Problem | None:
             elif closed[1] > closed[-2]:
                 closed = closed[::-1]
         return tuple(closed[:-1].tolist())
+
+    native_climb = kernels.find("tour_climb")
+    if native_climb is not None:
+        climb = lru_cache(maxsize=4096)(lambda tour: tuple(native_climb(distances, tour)))
 
     def perturb(tour: tuple[int, ...], rng: np.random.Generator) -> tuple[int, ...]:
         if n < 8:

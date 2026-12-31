@@ -6,6 +6,7 @@ from typing import Any
 import numpy as np
 from sklearn.cluster import DBSCAN
 
+from ... import kernels
 from ...config import (
     CALIBRATION_SAMPLE_SIZE,
     EPSILON_RADIUS_CAP,
@@ -55,6 +56,33 @@ def prune_period_for(potential_threshold: float, lam: float) -> float:
     if potential_threshold > 1.0:
         return math.ceil(math.log2(potential_threshold / (potential_threshold - 1.0)) / lam)
     return math.inf
+
+
+def _nearest(centres: np.ndarray, live: int, point: np.ndarray, streaming: bool = False) -> np.ndarray:
+    distances = np.linalg.norm(centres[:live] - point, axis=1)
+    probe = min(8, live)
+    nearest = np.argpartition(distances, probe - 1)[:probe]
+    # Stable compaction keeps positions in label order, including after pruning.
+    order = np.lexsort((nearest, distances[nearest])) if streaming else np.argsort(distances[nearest])
+    return nearest[order]
+
+
+def _stream_nearest(centres: np.ndarray, live: int, point: np.ndarray) -> np.ndarray:
+    return _nearest(centres, live, point, streaming=True)
+
+
+def _accept(weight: float, linear: np.ndarray, square: float, point: np.ndarray, add: float, epsilon: float) -> bool:
+    return radius_if_added(weight, linear, square, point, add) <= epsilon
+
+
+def _snapshot(rows: list[tuple[int, float, np.ndarray, float, float]]) -> dict[int, MicroCluster]:
+    clusters = {}
+    for label, weight, linear, square, created in rows:
+        cluster = MicroCluster.__new__(MicroCluster)
+        cluster.label, cluster.created_at = label, created
+        cluster.weight, cluster.cf1, cluster.cf2 = weight, linear, square
+        clusters[label] = cluster
+    return clusters
 
 
 class BatchDenStream:
@@ -125,7 +153,13 @@ class BatchDenStream:
         potential_threshold = beta * mu
         prune_period = prune_period_for(potential_threshold, lam)
 
-        assignments, clusters, stats = self._stream(points, weights, times, epsilon, lam, potential_threshold, prune_period)
+        params = (epsilon, lam, potential_threshold, prune_period)
+        batch = kernels.find("denstream_batch")
+        if batch is not None and points.dtype == np.float64:
+            assignments, survivors, stats = batch(points, weights, np.asarray(times, dtype=np.float64), params, _nearest, _accept)
+            clusters = _snapshot(survivors)
+        else:
+            assignments, clusters, stats = self._stream(points, weights, times, *params)
         self._macro_clusters(clusters, epsilon, mu, stats)
 
         point_labels = np.asarray(assignments, dtype=np.int64)
@@ -203,13 +237,8 @@ class BatchDenStream:
 
             target = None
             if live:
-                distances = np.linalg.norm(centres[:live] - point, axis=1)
-                # Only the nearest few can absorb the point without breaching
-                # epsilon, and argpartition beats sorting the whole set.
-                probe = min(8, live)
-                nearest = np.argpartition(distances, probe - 1)[:probe]
                 current_scale = 2.0 ** (-lam * (now - reference))
-                for candidate_position in nearest[np.argsort(distances[nearest])]:
+                for candidate_position in _nearest(centres, live, point):
                     candidate = clusters[int(labels_at[candidate_position])]
                     if candidate.radius_if_added(point, inflated) <= epsilon:
                         merged_potential += int(candidate.weight * current_scale >= potential_threshold)
@@ -321,10 +350,18 @@ class StreamDenStream:
         self.half_life = half_life
         self.lam = 1.0 / half_life
         self.prune_period = prune_period_for(self.potential_threshold, self.lam)
+        self.now = 0.0
+        self.input_points = 0
+        self.epsilons = [epsilon]
+        self.half_lives = [half_life]
+        kernel = kernels.find("DenStream")
+        self._kernel = None
+        if kernel is not None:
+            self._kernel = kernel(dimension, self.lam, self.prune_period, self.potential_threshold, _stream_nearest, _accept)
+            return
         self.reference = 0.0
         self.next_prune = self.prune_period
-        self.now = 0.0
-        self.clusters: dict[int, MicroCluster] = {}
+        self._clusters: dict[int, MicroCluster] = {}
         self.next_label = 0
         self.centres = np.zeros((64, dimension))
         self.labels_at = np.zeros(64, dtype=np.int64)
@@ -333,12 +370,15 @@ class StreamDenStream:
         # The micro-cluster each upstream group last fed.
         self.fed: dict[int, int] = {}
         self.counters = dict.fromkeys(("micro_clusters_created", "micro_clusters_pruned", "merges_into_potential", "merges_into_outlier"), 0)
-        self.input_points = 0
-        self.epsilons = [epsilon]
-        self.half_lives = [half_life]
+
+    @property
+    def clusters(self) -> dict[int, MicroCluster]:
+        return self._clusters if self._kernel is None else _snapshot(self._kernel.clusters())
 
     def alive(self, label: int | None) -> bool:
-        return label is not None and label in self.clusters
+        if label is None:
+            return False
+        return self._kernel.alive(label) if self._kernel is not None else label in self._clusters
 
     def _append(self, cluster: MicroCluster) -> None:
         if self.live == self.centres.shape[0]:
@@ -364,11 +404,7 @@ class StreamDenStream:
     def _search(self, point: np.ndarray, inflated: float) -> MicroCluster | None:
         if not self.live:
             return None
-        distances = np.linalg.norm(self.centres[: self.live] - point, axis=1)
-        # Only the nearest few can absorb the point without breaching epsilon.
-        probe = min(8, self.live)
-        nearest = np.argpartition(distances, probe - 1)[:probe]
-        for position in nearest[np.lexsort((self.labels_at[nearest], distances[nearest]))]:
+        for position in _stream_nearest(self.centres, self.live, point):
             candidate = self.clusters[int(self.labels_at[position])]
             if candidate.radius_if_added(point, inflated) <= self.epsilon:
                 return candidate
@@ -377,6 +413,13 @@ class StreamDenStream:
     # Place one row. Returns its micro-cluster label, how it was placed (cache, group, search or
     # new), and the labels pruned right after it (None if no prune ran, [] if one removed nothing).
     def insert(self, point: np.ndarray, now: float, cached: int | None, group: int | None) -> tuple[int, str, list[int] | None]:
+        # A plain float64 copy, so both paths see the same numbers whatever the input's type or memory layout.
+        point = np.array(point, dtype=np.float64)
+        if self._kernel is not None:
+            result = self._kernel.insert(point, now, self.epsilon, cached, group)
+            self.now = now
+            self.input_points += 1
+            return result
         self.now = now
         self.input_points += 1
         inflated = 2.0 ** (self.lam * (now - self.reference))
@@ -421,19 +464,26 @@ class StreamDenStream:
 
     # Weights so far were decayed with the old lambda; bring them to now first, then switch.
     def set_half_life(self, half_life: float) -> None:
-        self.reference = BatchDenStream._rescale(self.clusters, self.now, self.reference, self.lam)
+        if self._kernel is None:
+            self.reference = BatchDenStream._rescale(self.clusters, self.now, self.reference, self.lam)
         self.half_life = half_life
         self.lam = 1.0 / half_life
         self.prune_period = prune_period_for(self.potential_threshold, self.lam)
-        self.next_prune = self.now + self.prune_period
+        if self._kernel is None:
+            self.next_prune = self.now + self.prune_period
+        else:
+            self._kernel.set_decay(self.lam, self.prune_period)
         self.half_lives.append(half_life)
 
     # Every live micro-cluster's weight at the latest clock time.
     def weights(self) -> dict[int, float]:
+        if self._kernel is not None:
+            return self._kernel.weights()
         scale = 2.0 ** (-self.lam * (self.now - self.reference))
         return {label: cluster.weight * scale for label, cluster in self.clusters.items()}
 
     def diagnostics(self) -> dict[str, Any]:
+        counts = self._kernel.counts() if self._kernel is not None else {**self.counters, "micro_clusters_surviving": len(self.clusters)}
         return {
             "epsilon": self.epsilon,
             "epsilon_checkpoints": list(self.epsilons),
@@ -442,7 +492,6 @@ class StreamDenStream:
             "time_span": self.now,
             "prune_period": None if self.prune_period == math.inf else int(self.prune_period),
             "input_points": self.input_points,
-            **self.counters,
-            "micro_clusters_surviving": len(self.clusters),
-            "clusters_after": len(self.clusters),
+            **counts,
+            "clusters_after": counts["micro_clusters_surviving"],
         }
