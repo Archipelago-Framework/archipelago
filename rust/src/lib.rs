@@ -12,6 +12,8 @@ mod search {
         mod batch;
         mod state;
         mod stream;
+        #[cfg(test)]
+        mod tests;
 
         pub(crate) use batch::denstream_batch;
         pub(crate) use stream::DenStream;

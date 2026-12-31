@@ -52,3 +52,10 @@ jobs:
         if: matrix.extra != ''
       - run: uv sync --group dev ${{ matrix.extra }}
       - run: uv run --no-sync pytest -q
+      - uses: actions/setup-python@v5
+        if: matrix.extra != ''
+        with:
+          python-version: "3.12"
+      - run: cargo test --release --locked
+        if: matrix.extra != ''
+        working-directory: rust
