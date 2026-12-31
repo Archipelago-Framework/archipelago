@@ -30,6 +30,9 @@ pub(super) struct State {
     outlier: usize,
 }
 
+// MAX_HALF_LIVES in search/stages/denstream.py: how many half-lives may pass before the weights are rescaled.
+const MAX_HALF_LIVES: f64 = 500.0;
+
 // LLVM can replace 2.0.powf(x) with exp2(x), which rounds differently from Python.
 fn power(py: Python<'_>, exponent: f64) -> PyResult<f64> {
     PyFloat::new(py, 2.0).pow(exponent, py.None())?.extract()
@@ -152,6 +155,9 @@ impl State {
         if point.len() != dimension {
             return Err(PyValueError::new_err("point dimension does not match DenStream"));
         }
+        if self.lambda * (now - self.reference) > MAX_HALF_LIVES {
+            self.rescale(py, now)?;
+        }
         let inflated = weight * power(py, self.lambda * (now - self.reference))?;
         let target = match preferred {
             Some(index) => Some(index),
@@ -206,8 +212,11 @@ impl State {
     }
 
     pub fn rescale(&mut self, py: Python<'_>, now: f64) -> PyResult<()> {
-        let scale = self.scale(py, now)?;
+        let fade = self.scale(py, now)?;
+        let lightest = power(py, -MAX_HALF_LIVES)?;
         for c in &mut self.clusters {
+            // A cluster faded all the way to zero would lose its centre, so its weight stops at a negligible 2^-500.
+            let scale = fade.max(lightest / c.weight);
             c.weight *= scale;
             c.square *= scale;
             for x in c.linear.bind(py).try_readwrite()?.as_slice_mut()? {
