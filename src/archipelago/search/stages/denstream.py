@@ -18,6 +18,10 @@ from ...encoding.features import FeatureSet
 from .calibrate import neighbour_distance, rms_radius
 from .cf import radius_if_added
 
+# New points are weighted up by 2^(half-lives since the last rescale), which a float can't hold much past 1,000 half-lives.
+# Rescaling by this many keeps it far from that limit, and normal runs prune, which rescales too, long before.
+MAX_HALF_LIVES = 500.0
+
 
 class MicroCluster:
     __slots__ = ("cf1", "cf2", "created_at", "label", "weight")
@@ -233,6 +237,8 @@ class BatchDenStream:
         for index in range(points.shape[0]):
             now = float(times[index])
             point = points[index]
+            if lam * (now - reference) > MAX_HALF_LIVES:
+                reference = self._rescale(clusters, now, reference, lam)
             inflated = weights[index] * (2.0 ** (lam * (now - reference)))
 
             target = None
@@ -310,8 +316,10 @@ class BatchDenStream:
 
     @staticmethod
     def _rescale(clusters: dict[int, MicroCluster], now: float, reference: float, lam: float) -> float:
-        scale = 2.0 ** (-lam * (now - reference))
+        fade = 2.0 ** (-lam * (now - reference))
         for cluster in clusters.values():
+            # A cluster faded all the way to zero would lose its centre, so its weight stops at a negligible 2^-500.
+            scale = max(fade, 2.0**-MAX_HALF_LIVES / cluster.weight)
             cluster.weight *= scale
             cluster.cf1 *= scale
             cluster.cf2 *= scale
@@ -422,6 +430,8 @@ class StreamDenStream:
             return result
         self.now = now
         self.input_points += 1
+        if self.lam * (now - self.reference) > MAX_HALF_LIVES:
+            self.reference = BatchDenStream._rescale(self.clusters, now, self.reference, self.lam)
         inflated = 2.0 ** (self.lam * (now - self.reference))
         scale = 2.0 ** (-self.lam * (now - self.reference))
         if self.alive(cached):

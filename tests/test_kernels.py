@@ -289,3 +289,22 @@ def test_denstream_ignores_negative_cached_labels_like_python(monkeypatch: pytes
 def test_denstream_diagnostics_keep_the_python_order(monkeypatch: pytest.MonkeyPatch) -> None:
     python, native = _both(monkeypatch, lambda: StreamDenStream(Config(denstream=True), 0.4, 10.0, 1))
     assert all(list(native.diagnostics()) == list(python.diagnostics()) for _ in range(10))
+
+
+def test_denstream_matches_python_across_gaps_of_many_half_lives(monkeypatch: pytest.MonkeyPatch) -> None:
+    from archipelago.search.stages.denstream import _accept, _nearest, prune_period_for
+
+    rng = np.random.default_rng(31)
+    points, weights = rng.normal(size=(300, 3)), rng.integers(1, 20, 300).astype(float)
+    times = np.cumsum(rng.choice([0.1, 1.0, 300.0, 700.0, 5000.0], size=300))
+    for mu in (1.0, 10.0):
+        config = Config(denstream=True, denstream_mu=mu, denstream_beta=1.0)
+        python, native = _both(monkeypatch, lambda config=config: StreamDenStream(config, 0.6, 1.0, 3))
+        for point, now in zip(points, times.tolist(), strict=True):
+            assert native.insert(point, now, None, None) == python.insert(point, now, None, None)
+            assert native.weights() == python.weights()
+        params = (0.6, 1.0, mu, prune_period_for(mu, 1.0))
+        labels, clusters, stats = BatchDenStream(config)._stream(points, weights, times, *params)
+        native_labels, survivors, native_stats = kernels.native.denstream_batch(points, weights, times, params, _nearest, _accept)
+        assert (native_labels, native_stats) == (labels, stats)
+        assert [(row[0], row[1]) for row in survivors] == [(label, cluster.weight) for label, cluster in clusters.items()]

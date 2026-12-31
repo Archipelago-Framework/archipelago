@@ -3,6 +3,7 @@ from __future__ import annotations
 import math
 
 import numpy as np
+import pytest
 
 from archipelago.config import EPSILON_RADIUS_CAP, Config
 from archipelago.encoding.features import FeatureSet, Metric
@@ -154,3 +155,32 @@ def test_stream_ties_use_lowest_label_in_numpy_shortlist() -> None:
         stage.insert(point, 0.0, None, None)
     nearest = np.argpartition(distances, 7)[:8]
     assert stage.insert(np.zeros(11), 0.0, None, None) == (min(nearest), "search", None)
+
+
+# New points weigh 2^(half-lives since the last rescale), which overflowed when that passed about 1,000 half-lives.
+# A gap of 100,000 half-lives must place points as one of 400 does, which a float can still hold.
+@pytest.mark.parametrize("mu", [1.0, 10.0])
+def test_a_gap_of_many_half_lives_only_fades_the_past(mu: float) -> None:
+    config = Config(denstream=True, denstream_mu=mu, denstream_beta=1.0)
+    points = np.array([[0.0], [3.0], [0.1], [3.0], [0.1], [9.0], [3.1]])
+
+    def run(gap: float):
+        times = np.array([0.0, 1.0, 2.0, gap, gap + 1, gap + 2, gap + 3])
+        stage = StreamDenStream(config, 0.5, 1.0, 1)
+        placed = [stage.insert(point, now, None, None) for point, now in zip(points, times.tolist(), strict=True)]
+        rows = FeatureSet(points, Metric.L2, list("abcdefg"), np.ones(7, bool), times, np.zeros(7, int), np.zeros(7, int))
+        batch = BatchDenStream(config.model_copy(update={"denstream_epsilon": 0.5, "denstream_half_life": 1.0}))
+        return placed, batch.fit_predict(rows, np.arange(7)).tolist(), stage.weights(), batch.row_weights
+
+    short, long = run(400.0), run(100_000.0)
+    assert long[:2] == short[:2]
+    assert long[2] == pytest.approx(short[2]) and long[3] == pytest.approx(short[3])
+
+
+# With pruning off nothing else rescales the weights, so a 1 s half-life used to fail after 1,023 s.
+def test_a_long_run_without_pruning_keeps_its_weights_finite() -> None:
+    stage = StreamDenStream(Config(denstream=True, denstream_mu=1.0, denstream_beta=1.0), 0.5, 1.0, 1)
+    for second in range(3000):
+        assert stage.insert(one(3.0 * (second % 5)), float(second), None, None)[0] == second % 5
+    # Each cluster gets a point every 5 half-lives, so its weight settles at 1 / (1 - 2^-5) after each one.
+    assert stage.weights() == pytest.approx({k: 2.0 ** (k - 4) / (1 - 2.0**-5) for k in range(5)})
