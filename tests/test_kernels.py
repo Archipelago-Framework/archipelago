@@ -3,6 +3,7 @@ import pytest
 
 from archipelago import kernels
 from archipelago.analyses.optima import gp
+from archipelago.analyses.optima.tour import tour_problem
 from archipelago.encoding.features import ExpressionTreeAdapter, PermutationAdapter
 from archipelago.encoding.hashing import MinHasher
 
@@ -67,3 +68,31 @@ def test_the_minhash_kernel_matches_the_signatures() -> None:
     keys = kernels.native.minhash(sets, hasher.a[:6], hasher.b[:6], MinHasher.MERSENNE_PRIME)
 
     assert np.array_equal(keys, np.array([hasher.signature(ids)[:6].astype(np.int64) for ids in sets]))
+
+
+@pytest.mark.parametrize("n", [4, 5, 8, 32])
+def test_tour_climb_matches_python(monkeypatch: pytest.MonkeyPatch, n: int) -> None:
+    rng = np.random.default_rng(26)
+    costs = rng.integers(1, 6, size=(n, n))
+    distances = (costs + costs.T).astype(float)
+    np.fill_diagonal(distances, 0)
+    python, native = _both(monkeypatch, lambda: tour_problem({"distances": distances}))
+    for _ in range(20):
+        tour = tuple(map(int, rng.permutation(n)))
+        expected = python.climb(tour)
+        assert tuple(kernels.native.tour_climb(distances, tour)) == native.climb(tour) == expected
+
+
+@pytest.mark.parametrize("gain", [1e-9, np.nextafter(1e-9, np.inf)])
+def test_tour_climb_threshold(gain: float) -> None:
+    distances = np.zeros((4, 4))
+    distances[0, 1] = distances[1, 0] = gain
+    tour = (0, 1, 2, 3)
+    problem = tour_problem({"distances": distances})
+    assert problem.climb(tour) == ((0, 2, 1, 3) if gain > 1e-9 else tour)
+
+
+@pytest.mark.parametrize("tour", [(0, 1, 2), (0, 1, 2, 2), (0, 1, 2, 4)])
+def test_tour_climb_rejects_invalid_tours(tour: tuple[int, ...]) -> None:
+    with pytest.raises(ValueError):
+        kernels.native.tour_climb(np.zeros((4, 4)), tour)
